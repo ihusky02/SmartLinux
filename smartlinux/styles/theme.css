@@ -1,0 +1,209 @@
+/* SmartLinux GTK4 / Libadwaita Theme
+ * Subtle peachy light mode by default, adapting cleanly when Adw.StyleManager switches to Dark.
+ */
+
+window.smartlinux-window {
+    background-color: #FCF4EE;
+}
+
+.smart-sidebar {
+    background-color: #F6E8DE;
+    border-right: 1px solid #E7D6CA;
+}
+
+.smart-topbar {
+    background-color: #FAF0E8;
+    border-bottom: 1px solid #E7D6CA;
+}
+
+.smart-content-surface {
+    background-color: #FFFCFA;
+}
+
+.smart-device-card {
+    background: linear-gradient(135deg, #FCE4D4 0%, #F5D2BC 100%);
+    border: 1px solid #E2CBB9;
+    border-radius: 14px;
+    padding: 14px;
+}
+
+.smart-card {
+    background-color: #FFFFFF;
+    border: 1px solid #E6D8CE;
+    border-radius: 12px;
+    padding: 12px;
+}
+
+.smart-subtle-card {
+    background-color: #FAF0E8;
+    border: 1px solid #E8D9CE;
+    border-radius: 10px;
+    padding: 10px;
+}
+
+.smart-avatar {
+    background-color: #F3D1BC;
+    color: #873B1E;
+    border-radius: 999px;
+    font-weight: 700;
+    min-width: 40px;
+    min-height: 40px;
+}
+
+.smart-avatar-lg {
+    background-color: #F3D1BC;
+    color: #873B1E;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 24px;
+    min-width: 76px;
+    min-height: 76px;
+}
+
+.smart-status-pill {
+    background-color: #E3F4E6;
+    color: #107C10;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.smart-nav-btn {
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 500;
+}
+
+.smart-nav-btn.active {
+    background-color: #FFFFFF;
+    color: #C8552E;
+    border: 1px solid #E6D3C6;
+    font-weight: 700;
+}
+
+.smart-bubble-in {
+    background-color: #F3E5DC;
+    color: #1F1A17;
+    border-radius: 16px 16px 16px 4px;
+    padding: 10px 14px;
+}
+
+.smart-bubble-out {
+    background-color: #C8552E;
+    color: #FFFFFF;
+    border-radius: 16px 16px 4px 16px;
+    padding: 10px 14px;
+}
+
+.smart-dial-key {
+    background-color: #FFFFFF;
+    border: 1px solid #E4D3C7;
+    border-radius: 14px;
+    min-width: 86px;
+    min-height: 76px;
+}
+
+.smart-dial-key:hover {
+    background-color: #F8EAE0;
+}
+
+.smart-call-btn {
+    background-color: #107C10;
+    color: #FFFFFF;
+    border-radius: 999px;
+    font-weight: 700;
+    min-height: 46px;
+    padding: 12px 24px;
+}
+
+.smart-hangup-btn {
+    background-color: #C42B1C;
+    color: #FFFFFF;
+    border-radius: 999px;
+    font-weight: 700;
+    padding: 10px 24px;
+}
+
+.smart-emoji-btn {
+    font-size: 20px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 2px;
+    border-radius: 8px;
+}
+
+.smart-muted {
+    opacity: 0.72;
+    font-size: 12px;
+}
+
+/* Dark theme overrides toggled via .dark-mode class on root window */
+window.smartlinux-window.dark-mode {
+    background-color: #1F1C1B;
+}
+
+window.smartlinux-window.dark-mode .smart-sidebar {
+    background-color: #262220;
+    border-right-color: #3D3734;
+}
+
+window.smartlinux-window.dark-mode .smart-topbar {
+    background-color: #24201E;
+    border-bottom-color: #3D3734;
+}
+
+window.smartlinux-window.dark-mode .smart-content-surface {
+    background-color: #2B2725;
+}
+
+window.smartlinux-window.dark-mode .smart-device-card {
+    background: linear-gradient(135deg, #3D2E27 0%, #2F2520 100%);
+    border-color: #4D3F38;
+}
+
+window.smartlinux-window.dark-mode .smart-card {
+    background-color: #332E2B;
+    border-color: #47403C;
+}
+
+window.smartlinux-window.dark-mode .smart-subtle-card {
+    background-color: #393330;
+    border-color: #47403C;
+}
+
+window.smartlinux-window.dark-mode .smart-avatar,
+window.smartlinux-window.dark-mode .smart-avatar-lg {
+    background-color: #543C2F;
+    color: #F7C7AA;
+}
+
+window.smartlinux-window.dark-mode .smart-status-pill {
+    background-color: #1E3622;
+    color: #6CCB5F;
+}
+
+window.smartlinux-window.dark-mode .smart-nav-btn.active {
+    background-color: #3A3330;
+    color: #F39B76;
+    border-color: #4F4540;
+}
+
+window.smartlinux-window.dark-mode .smart-bubble-in {
+    background-color: #3A3431;
+    color: #F5F0EC;
+}
+
+window.smartlinux-window.dark-mode .smart-bubble-out {
+    background-color: #C8552E;
+    color: #FFFFFF;
+}
+
+window.smartlinux-window.dark-mode .smart-dial-key {
+    background-color: #342F2C;
+    border-color: #47403C;
+}
+
+window.smartlinux-window.dark-mode .smart-dial-key:hover {
+    background-color: #423B37;
+}
