@@ -17,6 +17,6 @@ Każda funkcja jest osobnym, niezależnym modułem implementującym kontrakt `Sm
 
 ```bash
 sudo apt install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
-cd /home/surface/desktop/SmartLinux
+cd /home/user/desktop/SmartLinux
 python3 run.py
 ```
