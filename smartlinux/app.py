@@ -13,6 +13,7 @@ from gi.repository import Adw, Gdk, Gio, Gtk
 
 from smartlinux import __version__
 from smartlinux.core.bridge import MockUbuntuTouchBridge, UbuntuTouchBridge
+from smartlinux.core.icons import register_app_icons
 from smartlinux.core.registry import AppContext, EventBus, ModuleRegistry
 from smartlinux.modules.calls.module import CallsModule
 from smartlinux.modules.contacts.module import ContactsModule
@@ -97,8 +98,8 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
             btn = Gtk.Button()
             btn.add_css_class("flat")
             btn.add_css_class("smart-nav-btn")
-            btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            btn_box.append(Gtk.Image.new_from_icon_name(module.icon_name))
+            btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            btn_box.append(module.create_icon_widget(20))
             btn_box.append(Gtk.Label(label=module.title))
             btn.set_child(btn_box)
             btn.connect("clicked", lambda _b, mid=module.module_id: self.navigate_to(mid))
@@ -178,9 +179,9 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
         mod_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         mod_card.add_css_class("smart-card")
-        for mod in self._registry.all_modules():
+        for mod in self._registry.navigation_modules():
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.append(Gtk.Image.new_from_icon_name(mod.icon_name))
+            row.append(mod.create_icon_widget(20))
             lbl = Gtk.Label(label=mod.title, xalign=0)
             lbl.set_hexpand(True)
             state = Gtk.Label(label="Aktywny")
@@ -255,6 +256,7 @@ class SmartLinuxApp(Adw.Application):
         Adw.Application.do_startup(self)
         # Default to warm peachy Light theme
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+        register_app_icons()
         self._load_css()
 
     def _load_css(self) -> None:

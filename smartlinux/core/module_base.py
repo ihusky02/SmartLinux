@@ -24,6 +24,17 @@ class SmartModule(ABC):
     def on_initialize(self) -> None:
         """Called once after all modules are registered, before the main window renders."""
 
+    def create_icon_widget(self, size: int = 18) -> Any:
+        """Returns a GTK4 widget representing this module's icon in navigation and sidebar."""
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gtk
+
+        img = Gtk.Image.new_from_icon_name(self.icon_name)
+        img.set_pixel_size(size)
+        return img
+
     @abstractmethod
     def build_view(self) -> Any:
         """Creates and returns the module's root GTK4 widget."""

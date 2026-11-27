@@ -11,3 +11,12 @@ smartlinux = "smartlinux.app:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["smartlinux*"]
+
+[tool.setuptools.package-data]
+smartlinux = [
+    "styles/*.css",
+    "assets/icons/hicolor/scalable/actions/*.svg",
+]

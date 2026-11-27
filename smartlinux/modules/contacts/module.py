@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
+from smartlinux.core.icons import create_message_bubble_glyph_image
 from smartlinux.core.models import Contact
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
@@ -16,7 +17,7 @@ from smartlinux.modules.contacts.service import ContactsService
 
 
 class ContactsModule(SmartModule):
-    """Independent Contacts module integrated with SMS, MMS, and Calls via EventBus."""
+    """Independent Contacts module integrated with Messages and Calls via EventBus."""
 
     module_id = "contacts"
     title = "Kontakty"
@@ -41,7 +42,7 @@ class ContactsModule(SmartModule):
         title_box.set_hexpand(True)
         title = Gtk.Label(label="Kontakty", xalign=0)
         title.add_css_class("title-2")
-        subtitle = Gtk.Label(label="Wybierz kontakt i numer, aby wysłać SMS, MMS lub zadzwonić", xalign=0)
+        subtitle = Gtk.Label(label="Wybierz kontakt i numer, aby wysłać wiadomość lub zadzwonić", xalign=0)
         subtitle.add_css_class("smart-muted")
         title_box.append(title)
         title_box.append(subtitle)
@@ -128,27 +129,21 @@ class ContactsModule(SmartModule):
 
         card.append(info_box)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         actions.set_valign(Gtk.Align.CENTER)
 
-        sms_btn = Gtk.Button(label="SMS")
-        sms_btn.set_tooltip_text("Napisz wiadomość SMS")
-        sms_btn.connect(
+        msg_btn = Gtk.Button()
+        msg_btn.set_child(create_message_bubble_glyph_image(22))
+        msg_btn.add_css_class("smart-msg-circle-btn")
+        msg_btn.set_tooltip_text("Wyślij wiadomość")
+        msg_btn.connect(
             "clicked",
-            lambda _b: self._dispatch_sms(contact.name, selected_number["value"]),
+            lambda _b: self._dispatch_message(contact.name, selected_number["value"]),
         )
-        actions.append(sms_btn)
-
-        mms_btn = Gtk.Button(label="MMS")
-        mms_btn.set_tooltip_text("Wyślij wiadomość MMS z załącznikiem")
-        mms_btn.connect(
-            "clicked",
-            lambda _b: self._dispatch_mms(contact.name, selected_number["value"]),
-        )
-        actions.append(mms_btn)
+        actions.append(msg_btn)
 
         call_btn = Gtk.Button(icon_name="call-start-symbolic")
-        call_btn.add_css_class("smart-call-btn")
+        call_btn.add_css_class("smart-call-circle-btn")
         call_btn.set_tooltip_text("Zadzwoń")
         call_btn.connect(
             "clicked",
@@ -160,13 +155,9 @@ class ContactsModule(SmartModule):
         row.set_child(card)
         return row
 
-    def _dispatch_sms(self, contact_name: str, phone_number: str) -> None:
+    def _dispatch_message(self, contact_name: str, phone_number: str) -> None:
         self.context.navigate_to("sms")
         self.context.events.publish("sms.open_recipient", contact_name=contact_name, phone_number=phone_number)
-
-    def _dispatch_mms(self, contact_name: str, phone_number: str) -> None:
-        self.context.navigate_to("mms")
-        self.context.events.publish("mms.compose_to", contact_name=contact_name, phone_number=phone_number)
 
     def _dispatch_call(self, contact_name: str, phone_number: str) -> None:
         self.context.navigate_to("calls")

@@ -23,6 +23,7 @@ class MmsModule(SmartModule):
     title = "Wiadomości MMS"
     icon_name = "mail-attachment-symbolic"
     order = 20
+    show_in_navigation = False
 
     def __init__(self, context: AppContext) -> None:
         super().__init__(context)

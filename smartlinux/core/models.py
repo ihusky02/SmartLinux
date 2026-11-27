@@ -57,18 +57,19 @@ class Contact:
 
 @dataclass
 class SmsMessage:
-    """Represents a single SMS message inside a thread."""
+    """Represents a single chat message (SMS or MMS with attachments) inside a thread."""
 
     id: str
     phone_number: str
     body: str
     is_outgoing: bool
     timestamp: datetime = field(default_factory=datetime.now)
+    attachments: List[MmsAttachment] = field(default_factory=list)
 
 
 @dataclass
 class SmsThread:
-    """Summarizes an SMS conversation thread."""
+    """Summarizes a messaging conversation thread."""
 
     phone_number: str
     contact_name: str
@@ -76,7 +77,16 @@ class SmsThread:
 
     @property
     def last_message_preview(self) -> str:
-        return self.messages[-1].body if self.messages else ""
+        if not self.messages:
+            return ""
+        last = self.messages[-1]
+        if last.attachments:
+            if last.body:
+                return f"📎 {last.body}"
+            if len(last.attachments) == 1:
+                return f"📎 {last.attachments[0].file_name}"
+            return f"📎 {len(last.attachments)} załączniki"
+        return last.body
 
 
 @dataclass

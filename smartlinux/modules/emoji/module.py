@@ -15,12 +15,13 @@ from smartlinux.modules.emoji.service import EmojiService
 
 
 class EmojiModule(SmartModule):
-    """Independent Emoji module consumed by SMS and MMS composers and exposed in navigation."""
+    """Independent Emoji module consumed by the messaging composer."""
 
     module_id = "emoji"
     title = "Emoji"
-    icon_name = "face-smile-symbolic"
+    icon_name = "smartlinux-emoji-symbolic"
     order = 50
+    show_in_navigation = False
 
     def __init__(self, context: AppContext) -> None:
         super().__init__(context)
@@ -30,25 +31,43 @@ class EmojiModule(SmartModule):
         self._active_category: str = "Wszystkie"
 
     def expand_shortcodes(self, text: str) -> str:
-        """Convenience proxy so SMS/MMS modules can expand :shortcodes: before sending."""
+        """Convenience proxy so messaging modules can expand :shortcodes: before sending."""
         return self.service.expand_shortcodes(text)
 
     def create_picker_button(self, on_selected: Callable[[str], None]) -> Gtk.MenuButton:
-        """Builds a reusable GTK4 MenuButton with a searchable emoji popover for SMS/MMS modules."""
-        menu_btn = Gtk.MenuButton(icon_name="face-smile-symbolic")
-        menu_btn.set_tooltip_text("Wstaw emoji")
+        """Builds a reusable GTK4 MenuButton with a rich searchable emoji picker popover."""
+        menu_btn = Gtk.MenuButton(icon_name="smartlinux-emoji-symbolic")
+        menu_btn.set_tooltip_text("Wybierz emoji")
         menu_btn.add_css_class("flat")
+        menu_btn.add_css_class("smart-composer-icon-btn")
 
         popover = Gtk.Popover()
+        popover.set_position(Gtk.PositionType.TOP)
+        popover.add_css_class("smart-emoji-popover")
+
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        root.set_size_request(310, 320)
-        root.set_margin_top(10)
-        root.set_margin_bottom(10)
-        root.set_margin_start(10)
-        root.set_margin_end(10)
+        root.set_size_request(360, 380)
+        root.set_margin_top(12)
+        root.set_margin_bottom(12)
+        root.set_margin_start(12)
+        root.set_margin_end(12)
+
+        hdr = Gtk.Label(label="Wybierz emoji", xalign=0)
+        hdr.add_css_class("heading")
+        root.append(hdr)
 
         search = Gtk.SearchEntry(placeholder_text="Szukaj emoji lub :kod:...")
         root.append(search)
+
+        # Scrollable category tabs
+        cat_scroll = Gtk.ScrolledWindow()
+        cat_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        cat_scroll.set_child(cat_box)
+        root.append(cat_scroll)
+
+        state = {"category": "Wszystkie"}
+        cat_buttons: dict[str, Gtk.Button] = {}
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_vexpand(True)
@@ -56,16 +75,29 @@ class EmojiModule(SmartModule):
 
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        flow.set_max_children_per_line(6)
+        flow.set_max_children_per_line(7)
         flow.set_row_spacing(4)
         flow.set_column_spacing(4)
         scrolled.set_child(flow)
         root.append(scrolled)
 
-        def populate(query: str = "") -> None:
+        def populate() -> None:
             while (child := flow.get_first_child()) is not None:
                 flow.remove(child)
-            entries = self.service.search(query)
+            query = search.get_text().strip()
+            active_cat = state["category"]
+            if active_cat == "Ostatnie" and not query:
+                entries = self.service.recent_entries()
+            else:
+                entries = self.service.search(query, "" if active_cat == "Ostatnie" else active_cat)
+
+            if not entries:
+                empty_lbl = Gtk.Label(label="Brak pasujących emoji")
+                empty_lbl.add_css_class("smart-muted")
+                empty_lbl.set_margin_top(24)
+                flow.append(empty_lbl)
+                return
+
             for entry in entries:
                 btn = Gtk.Button(label=entry.symbol)
                 btn.add_css_class("flat")
@@ -74,8 +106,26 @@ class EmojiModule(SmartModule):
                 btn.connect("clicked", self._make_pick_handler(entry.symbol, on_selected, popover))
                 flow.append(btn)
 
-        search.connect("search-changed", lambda entry: populate(entry.get_text()))
-        populate()
+        def select_category(cat: str) -> None:
+            state["category"] = cat
+            for cname, cbtn in cat_buttons.items():
+                if cname == cat:
+                    cbtn.add_css_class("active")
+                else:
+                    cbtn.remove_css_class("active")
+            populate()
+
+        for cat in ["Ostatnie", "Wszystkie", *self.service.categories()]:
+            cbtn = Gtk.Button(label=cat)
+            cbtn.add_css_class("flat")
+            cbtn.add_css_class("smart-emoji-cat-btn")
+            cbtn.connect("clicked", lambda _b, c=cat: select_category(c))
+            cat_buttons[cat] = cbtn
+            cat_box.append(cbtn)
+
+        search.connect("search-changed", lambda _e: populate())
+        popover.connect("show", lambda _p: populate())
+        select_category("Wszystkie")
 
         popover.set_child(root)
         menu_btn.set_popover(popover)

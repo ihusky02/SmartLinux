@@ -13,7 +13,7 @@ from smartlinux.core.models import MmsAttachment, MmsMessage
 class MmsService:
     """Manages MMS attachments and multimedia message sending through UbuntuTouchBridge."""
 
-    MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB soft limit
+    MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024  # 15 MB limit
 
     def __init__(self, bridge: UbuntuTouchBridge) -> None:
         self._bridge = bridge
@@ -21,10 +21,11 @@ class MmsService:
     def create_attachment_from_path(self, file_path: str) -> MmsAttachment:
         path = Path(file_path)
         if not path.is_file():
-            raise FileNotFoundError(f"Attachment not found: {file_path}")
+            raise FileNotFoundError(f"Nie znaleziono pliku: {file_path}")
         size = path.stat().st_size
         if size > self.MAX_ATTACHMENT_BYTES:
-            raise ValueError("Załącznik przekracza maksymalny rozmiar 10 MB.")
+            size_mb = size / (1024 * 1024)
+            raise ValueError(f"Plik „{path.name}” ({size_mb:.1f} MB) przekracza maksymalny limit 15 MB.")
         mime_type, _ = mimetypes.guess_type(str(path))
         return MmsAttachment(
             file_path=str(path),

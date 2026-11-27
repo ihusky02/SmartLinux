@@ -161,6 +161,7 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
         body: str,
         attachments: List[MmsAttachment],
     ) -> MmsMessage:
+        now = datetime.now()
         mms = MmsMessage(
             id=str(uuid.uuid4())[:8],
             recipients=list(recipients),
@@ -168,9 +169,30 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
             body=body,
             attachments=list(attachments),
             is_outgoing=True,
-            timestamp=datetime.now(),
+            timestamp=now,
         )
         self._mms_messages.insert(0, mms)
+
+        for phone_number in recipients:
+            msg = SmsMessage(
+                id=str(uuid.uuid4())[:8],
+                phone_number=phone_number,
+                body=body,
+                is_outgoing=True,
+                timestamp=now,
+                attachments=list(attachments),
+            )
+            thread = next((t for t in self._threads if t.phone_number == phone_number), None)
+            if thread is None:
+                contact = next((c for c in self._contacts if phone_number in c.phone_numbers), None)
+                thread = SmsThread(
+                    phone_number=phone_number,
+                    contact_name=contact.name if contact else phone_number,
+                    messages=[],
+                )
+                self._threads.insert(0, thread)
+            thread.messages.append(msg)
+
         return mms
 
     def start_call(self, phone_number: str, contact_name: str = "") -> CallRecord:

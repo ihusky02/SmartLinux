@@ -1,41 +1,62 @@
-"""SMS SmartModule with split-view conversation list, chat bubbles, and embedded Emoji picker."""
+"""Unified Messages SmartModule (SMS + MMS attachments up to 15 MB + inline Emoji picker)."""
 
 from __future__ import annotations
 
-from typing import Optional
+import mimetypes
+from pathlib import Path
+from typing import List, Optional
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Pango
+from gi.repository import Gio, GLib, Gtk, Pango
 
-from smartlinux.core.models import SmsThread
+from smartlinux.core.icons import create_message_bubble_circle_image
+from smartlinux.core.models import MmsAttachment, SmsThread
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
 from smartlinux.modules.emoji.module import EmojiModule
+from smartlinux.modules.mms.module import MmsModule
+from smartlinux.modules.mms.service import MmsService
 from smartlinux.modules.sms.service import SmsService
 
 
+def _format_file_size(size_bytes: int) -> str:
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MB"
+    return f"{max(1, size_bytes // 1024)} KB"
+
+
 class SmsModule(SmartModule):
-    """Independent SMS messaging module integrated with Contacts, Calls, MMS, and Emoji."""
+    """Unified messaging module supporting text, file attachments up to 15 MB, and emoji picker."""
 
     module_id = "sms"
-    title = "Wiadomości SMS"
+    title = "Wiadomości"
     icon_name = "mail-unread-symbolic"
     order = 10
+
+    MAX_ATTACHMENT_BYTES = MmsService.MAX_ATTACHMENT_BYTES  # 15 MB
 
     def __init__(self, context: AppContext) -> None:
         super().__init__(context)
         self.service = SmsService(context.bridge)
         self._active_number: str = ""
         self._active_name: str = ""
+        self._pending_attachments: List[MmsAttachment] = []
 
         self._threads_list: Optional[Gtk.ListBox] = None
         self._search_entry: Optional[Gtk.SearchEntry] = None
         self._messages_box: Optional[Gtk.Box] = None
+        self._messages_scroll: Optional[Gtk.ScrolledWindow] = None
         self._header_name: Optional[Gtk.Label] = None
         self._header_number: Optional[Gtk.Label] = None
         self._input_entry: Optional[Gtk.Entry] = None
+        self._attachments_strip: Optional[Gtk.Box] = None
+        self._attachments_flow: Optional[Gtk.Box] = None
+        self._attachments_size_lbl: Optional[Gtk.Label] = None
+
+    def create_icon_widget(self, size: int = 20) -> Gtk.Widget:
+        return create_message_bubble_circle_image(size)
 
     def on_initialize(self) -> None:
         self.context.events.subscribe("sms.open_recipient", self._on_open_recipient)
@@ -68,7 +89,7 @@ class SmsModule(SmartModule):
         left_inner.set_vexpand(True)
 
         left_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        hdr_title = Gtk.Label(label="Wiadomości SMS", xalign=0)
+        hdr_title = Gtk.Label(label="Wiadomości", xalign=0)
         hdr_title.add_css_class("title-3")
         hdr_title.set_hexpand(True)
         left_hdr.append(hdr_title)
@@ -79,7 +100,7 @@ class SmsModule(SmartModule):
         left_hdr.append(new_btn)
         left_inner.append(left_hdr)
 
-        search = Gtk.SearchEntry(placeholder_text="Szukaj w SMS-ach...")
+        search = Gtk.SearchEntry(placeholder_text="Szukaj w wiadomościach...")
         search.connect("search-changed", lambda _e: self._refresh_threads())
         self._search_entry = search
         left_inner.append(search)
@@ -124,13 +145,8 @@ class SmsModule(SmartModule):
         title_stack.append(self._header_number)
         chat_hdr_inner.append(title_stack)
 
-        mms_shortcut = Gtk.Button(label="Wyślij MMS")
-        mms_shortcut.set_tooltip_text("Przejdź do modułu MMS dla tego kontaktu")
-        mms_shortcut.connect("clicked", self._on_open_mms_for_active)
-        chat_hdr_inner.append(mms_shortcut)
-
         call_shortcut = Gtk.Button(icon_name="call-start-symbolic")
-        call_shortcut.add_css_class("smart-call-btn")
+        call_shortcut.add_css_class("smart-call-circle-btn")
         call_shortcut.set_tooltip_text("Zadzwoń do tego kontaktu")
         call_shortcut.connect("clicked", self._on_call_active)
         chat_hdr_inner.append(call_shortcut)
@@ -142,6 +158,7 @@ class SmsModule(SmartModule):
         msg_scroll = Gtk.ScrolledWindow()
         msg_scroll.set_vexpand(True)
         msg_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._messages_scroll = msg_scroll
 
         messages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         messages_box.set_margin_top(16)
@@ -152,30 +169,67 @@ class SmsModule(SmartModule):
         msg_scroll.set_child(messages_box)
         right_pane.append(msg_scroll)
 
-        # Composer bar with Emoji module hook
-        composer_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        composer_wrap.add_css_class("smart-card")
-        composer_wrap.set_margin_top(8)
-        composer_wrap.set_margin_bottom(14)
-        composer_wrap.set_margin_start(16)
-        composer_wrap.set_margin_end(16)
+        # Composer card with pending attachments preview, paperclip button, emoji button, and text entry
+        composer_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        composer_card.add_css_class("smart-card")
+        composer_card.add_css_class("smart-composer-card")
+        composer_card.set_margin_top(8)
+        composer_card.set_margin_bottom(14)
+        composer_card.set_margin_start(16)
+        composer_card.set_margin_end(16)
 
-        entry = Gtk.Entry(placeholder_text="Wpisz wiadomość SMS (obsługuje też skróty np. :smile:)...")
-        entry.set_hexpand(True)
-        entry.connect("activate", lambda _e: self._on_send_clicked())
-        self._input_entry = entry
-        composer_wrap.append(entry)
+        # Pending attachments strip (shown only when files are attached)
+        att_strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        att_strip.set_visible(False)
+
+        att_meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        att_hdr_lbl = Gtk.Label(label="Załączniki", xalign=0)
+        att_hdr_lbl.add_css_class("smart-muted")
+        att_hdr_lbl.set_hexpand(True)
+        att_size_lbl = Gtk.Label(label="", xalign=1)
+        att_size_lbl.add_css_class("smart-muted")
+        self._attachments_size_lbl = att_size_lbl
+        att_meta_row.append(att_hdr_lbl)
+        att_meta_row.append(att_size_lbl)
+        att_strip.append(att_meta_row)
+
+        att_scroll = Gtk.ScrolledWindow()
+        att_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        att_flow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._attachments_flow = att_flow
+        att_scroll.set_child(att_flow)
+        att_strip.append(att_scroll)
+
+        self._attachments_strip = att_strip
+        composer_card.append(att_strip)
+
+        # Main input row: paperclip + emoji + text field + send
+        composer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        attach_btn = Gtk.Button(icon_name="smartlinux-paperclip-symbolic")
+        attach_btn.add_css_class("flat")
+        attach_btn.add_css_class("smart-composer-icon-btn")
+        attach_btn.set_tooltip_text("Załącz plik z komputera (maks. 15 MB)")
+        attach_btn.connect("clicked", self._on_attach_clicked)
+        composer_row.append(attach_btn)
 
         emoji_module = self.context.registry.get_typed(EmojiModule)
         if emoji_module is not None:
-            composer_wrap.append(emoji_module.create_picker_button(self._insert_emoji))
+            composer_row.append(emoji_module.create_picker_button(self._insert_emoji))
+
+        entry = Gtk.Entry(placeholder_text="Wpisz wiadomość (obsługuje też skróty np. :smile:)...")
+        entry.set_hexpand(True)
+        entry.connect("activate", lambda _e: self._on_send_clicked())
+        self._input_entry = entry
+        composer_row.append(entry)
 
         send_btn = Gtk.Button(label="Wyślij")
         send_btn.add_css_class("suggested-action")
         send_btn.connect("clicked", lambda _b: self._on_send_clicked())
-        composer_wrap.append(send_btn)
+        composer_row.append(send_btn)
 
-        right_pane.append(composer_wrap)
+        composer_card.append(composer_row)
+        right_pane.append(composer_card)
         root.append(right_pane)
 
         self._refresh_threads()
@@ -194,6 +248,123 @@ class SmsModule(SmartModule):
         self._input_entry.set_text(current[:pos] + symbol + current[pos:])
         self._input_entry.set_position(pos + len(symbol))
         self._input_entry.grab_focus()
+
+    def _on_attach_clicked(self, _btn: Gtk.Button) -> None:
+        dialog = Gtk.FileDialog(title="Wybierz plik do wysłania (maks. 15 MB)")
+        parent = self.context.get_window()
+        dialog.open_multiple(parent, None, self._on_files_selected)
+
+    def _on_files_selected(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            files = dialog.open_multiple_finish(result)
+            if files is None:
+                return
+            added_count = 0
+            for idx in range(files.get_n_items()):
+                gfile = files.get_item(idx)
+                if gfile is None:
+                    continue
+                path = gfile.get_path()
+                if not path:
+                    continue
+                attachment = self._build_attachment(path)
+                total_size = sum(a.size_bytes for a in self._pending_attachments) + attachment.size_bytes
+                if total_size > self.MAX_ATTACHMENT_BYTES:
+                    self.context.notify_toast(
+                        f"Łączny rozmiar załączników przekracza limit 15 MB ({_format_file_size(total_size)})."
+                    )
+                    continue
+                self._pending_attachments.append(attachment)
+                added_count += 1
+
+            if added_count > 0:
+                self._render_pending_attachments()
+                if added_count == 1:
+                    self.context.notify_toast(f"Dodano załącznik: {self._pending_attachments[-1].file_name}")
+                else:
+                    self.context.notify_toast(f"Dodano {added_count} załączniki")
+        except Exception as exc:
+            if "Dismissed" not in str(exc):
+                self.context.notify_toast(str(exc))
+
+    def _build_attachment(self, file_path: str) -> MmsAttachment:
+        mms_module = self.context.registry.get_typed(MmsModule)
+        if mms_module is not None:
+            return mms_module.service.create_attachment_from_path(file_path)
+
+        path = Path(file_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Nie znaleziono pliku: {file_path}")
+        size = path.stat().st_size
+        if size > self.MAX_ATTACHMENT_BYTES:
+            raise ValueError(
+                f"Plik „{path.name}” ({_format_file_size(size)}) przekracza maksymalny limit 15 MB."
+            )
+        mime_type, _ = mimetypes.guess_type(str(path))
+        return MmsAttachment(
+            file_path=str(path),
+            file_name=path.name,
+            mime_type=mime_type or "application/octet-stream",
+            size_bytes=size,
+        )
+
+    def _render_pending_attachments(self) -> None:
+        if self._attachments_strip is None or self._attachments_flow is None:
+            return
+        while (child := self._attachments_flow.get_first_child()) is not None:
+            self._attachments_flow.remove(child)
+
+        if not self._pending_attachments:
+            self._attachments_strip.set_visible(False)
+            return
+
+        total_bytes = sum(a.size_bytes for a in self._pending_attachments)
+        if self._attachments_size_lbl is not None:
+            self._attachments_size_lbl.set_text(f"{_format_file_size(total_bytes)} / 15 MB")
+
+        for idx, att in enumerate(self._pending_attachments):
+            chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            chip.add_css_class("smart-attachment-chip")
+
+            if att.mime_type.startswith("image/") and Path(att.file_path).is_file():
+                pic = Gtk.Picture.new_for_filename(att.file_path)
+                pic.set_size_request(36, 36)
+                pic.set_can_shrink(True)
+                chip.append(pic)
+            else:
+                icon = Gtk.Image.new_from_icon_name("smartlinux-paperclip-symbolic")
+                icon.set_pixel_size(16)
+                chip.append(icon)
+
+            meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            meta.set_valign(Gtk.Align.CENTER)
+            name_lbl = Gtk.Label(label=att.file_name, xalign=0)
+            name_lbl.set_max_width_chars(20)
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            size_lbl = Gtk.Label(label=_format_file_size(att.size_bytes), xalign=0)
+            size_lbl.add_css_class("smart-muted")
+            meta.append(name_lbl)
+            meta.append(size_lbl)
+            chip.append(meta)
+
+            rm_btn = Gtk.Button(icon_name="window-close-symbolic")
+            rm_btn.add_css_class("flat")
+            rm_btn.set_valign(Gtk.Align.CENTER)
+            rm_btn.set_tooltip_text("Usuń załącznik")
+            rm_btn.connect("clicked", self._make_remove_attachment_handler(idx))
+            chip.append(rm_btn)
+
+            self._attachments_flow.append(chip)
+
+        self._attachments_strip.set_visible(True)
+
+    def _make_remove_attachment_handler(self, index: int):
+        def _remove(_btn: Gtk.Button) -> None:
+            if 0 <= index < len(self._pending_attachments):
+                self._pending_attachments.pop(index)
+                self._render_pending_attachments()
+
+        return _remove
 
     def _refresh_threads(self) -> None:
         if self._threads_list is None:
@@ -268,25 +439,63 @@ class SmsModule(SmartModule):
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             row_box.set_halign(Gtk.Align.END if msg.is_outgoing else Gtk.Align.START)
 
-            bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             bubble.add_css_class("smart-bubble-out" if msg.is_outgoing else "smart-bubble-in")
 
-            body_lbl = Gtk.Label(label=msg.body, xalign=0, wrap=True)
-            body_lbl.set_max_width_chars(46)
-            body_lbl.set_selectable(True)
+            if msg.attachments:
+                for att in msg.attachments:
+                    if att.mime_type.startswith("image/") and Path(att.file_path).is_file():
+                        img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                        pic = Gtk.Picture.new_for_filename(att.file_path)
+                        pic.set_size_request(210, 145)
+                        pic.set_can_shrink(True)
+                        img_box.append(pic)
+                        cap = Gtk.Label(label=f"{att.file_name} ({_format_file_size(att.size_bytes)})", xalign=0)
+                        cap.add_css_class("smart-muted")
+                        cap.set_max_width_chars(32)
+                        cap.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                        img_box.append(cap)
+                        bubble.append(img_box)
+                    else:
+                        file_chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                        file_chip.add_css_class("smart-attachment-chip")
+                        icon = Gtk.Image.new_from_icon_name("smartlinux-paperclip-symbolic")
+                        icon.set_pixel_size(15)
+                        file_chip.append(icon)
+                        flbl = Gtk.Label(label=f"{att.file_name} · {_format_file_size(att.size_bytes)}", xalign=0)
+                        flbl.set_max_width_chars(34)
+                        flbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                        file_chip.append(flbl)
+                        bubble.append(file_chip)
+
+            if msg.body:
+                body_lbl = Gtk.Label(label=msg.body, xalign=0, wrap=True)
+                body_lbl.set_max_width_chars(46)
+                body_lbl.set_selectable(True)
+                bubble.append(body_lbl)
+
             time_lbl = Gtk.Label(label=msg.timestamp.strftime("%H:%M"), xalign=1 if msg.is_outgoing else 0)
             time_lbl.add_css_class("smart-muted")
-
-            bubble.append(body_lbl)
             bubble.append(time_lbl)
+
             row_box.append(bubble)
             self._messages_box.append(row_box)
+
+        GLib.idle_add(self._scroll_to_bottom)
+
+    def _scroll_to_bottom(self) -> bool:
+        if self._messages_scroll is not None:
+            vadj = self._messages_scroll.get_vadjustment()
+            if vadj is not None:
+                vadj.set_value(vadj.get_upper() - vadj.get_page_size())
+        return False
 
     def _on_send_clicked(self) -> None:
         if self._input_entry is None:
             return
         raw_text = self._input_entry.get_text().strip()
-        if not raw_text:
+        has_attachments = bool(self._pending_attachments)
+        if not raw_text and not has_attachments:
             return
         if not self._active_number:
             self.context.notify_toast("Wybierz najpierw odbiorcę z listy lub z modułu Kontakty.")
@@ -295,11 +504,24 @@ class SmsModule(SmartModule):
         emoji_module = self.context.registry.get_typed(EmojiModule)
         final_text = emoji_module.expand_shortcodes(raw_text) if emoji_module else raw_text
 
-        self.service.send_message(self._active_number, final_text)
+        if has_attachments:
+            attachments_to_send = list(self._pending_attachments)
+            mms_module = self.context.registry.get_typed(MmsModule)
+            if mms_module is not None:
+                mms_module.service.send_mms([self._active_number], "", final_text, attachments_to_send)
+            else:
+                self.context.bridge.send_mms([self._active_number], "", final_text, attachments_to_send)
+            self._pending_attachments.clear()
+            self._render_pending_attachments()
+            toast_msg = f"Wysłano wiadomość z załącznikiem do {self._active_name or self._active_number}"
+        else:
+            self.service.send_message(self._active_number, final_text)
+            toast_msg = f"Wysłano wiadomość do {self._active_name or self._active_number}"
+
         self._input_entry.set_text("")
         self._refresh_threads()
         self._render_active_chat()
-        self.context.notify_toast(f"Wysłano SMS do {self._active_name or self._active_number}")
+        self.context.notify_toast(toast_msg)
 
     def _on_call_active(self, _btn: Gtk.Button) -> None:
         if not self._active_number:
@@ -307,16 +529,6 @@ class SmsModule(SmartModule):
         self.context.navigate_to("calls")
         self.context.events.publish(
             "calls.dial_number",
-            phone_number=self._active_number,
-            contact_name=self._active_name,
-        )
-
-    def _on_open_mms_for_active(self, _btn: Gtk.Button) -> None:
-        if not self._active_number:
-            return
-        self.context.navigate_to("mms")
-        self.context.events.publish(
-            "mms.compose_to",
             phone_number=self._active_number,
             contact_name=self._active_name,
         )

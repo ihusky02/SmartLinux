@@ -117,6 +117,37 @@ window.smartlinux-window {
     padding: 12px 24px;
 }
 
+.smart-call-circle-btn {
+    background-color: #107C10;
+    color: #FFFFFF;
+    border-radius: 999px;
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0;
+}
+
+.smart-call-circle-btn:hover {
+    background-color: #0D6B0D;
+}
+
+.smart-msg-circle-btn {
+    background: linear-gradient(135deg, #8BD5FF 0%, #4AAEF8 100%);
+    color: #FFFFFF;
+    border-radius: 999px;
+    min-width: 42px;
+    min-height: 42px;
+    padding: 0;
+    box-shadow: 0 2px 6px rgba(74, 174, 248, 0.28);
+}
+
+.smart-msg-circle-btn:hover {
+    background: linear-gradient(135deg, #76CBFF 0%, #37A1F5 100%);
+}
+
+.smart-msg-circle-btn:active {
+    background: linear-gradient(135deg, #5EBEFA 0%, #2693EB 100%);
+}
+
 .smart-hangup-btn {
     background-color: #C42B1C;
     color: #FFFFFF;
@@ -125,12 +156,59 @@ window.smartlinux-window {
     padding: 10px 24px;
 }
 
+.smart-composer-card {
+    padding: 10px 12px;
+}
+
+button.smart-composer-icon-btn,
+menubutton.smart-composer-icon-btn > button {
+    border-radius: 999px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+
+button.smart-composer-icon-btn:hover,
+menubutton.smart-composer-icon-btn > button:hover {
+    background-color: #F3E5DC;
+}
+
+.smart-attachment-chip {
+    background-color: #FAF0E8;
+    border: 1px solid #E5D4C8;
+    border-radius: 10px;
+    padding: 6px 10px;
+}
+
+.smart-bubble-out .smart-attachment-chip {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.30);
+    color: #FFFFFF;
+}
+
 .smart-emoji-btn {
     font-size: 20px;
     min-width: 38px;
     min-height: 38px;
     padding: 2px;
     border-radius: 8px;
+}
+
+.smart-emoji-btn:hover {
+    background-color: #F3E5DC;
+}
+
+.smart-emoji-cat-btn {
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.smart-emoji-cat-btn.active {
+    background-color: #F3D1BC;
+    color: #873B1E;
+    font-weight: 700;
 }
 
 .smart-muted {
@@ -206,4 +284,20 @@ window.smartlinux-window.dark-mode .smart-dial-key {
 
 window.smartlinux-window.dark-mode .smart-dial-key:hover {
     background-color: #423B37;
+}
+
+window.smartlinux-window.dark-mode button.smart-composer-icon-btn:hover,
+window.smartlinux-window.dark-mode menubutton.smart-composer-icon-btn > button:hover,
+window.smartlinux-window.dark-mode .smart-emoji-btn:hover {
+    background-color: #423B37;
+}
+
+window.smartlinux-window.dark-mode .smart-attachment-chip {
+    background-color: #3D3633;
+    border-color: #514844;
+}
+
+window.smartlinux-window.dark-mode .smart-emoji-cat-btn.active {
+    background-color: #543C2F;
+    color: #F7C7AA;
 }
