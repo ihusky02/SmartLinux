@@ -41,6 +41,14 @@ window.smartlinux-window {
     padding: 10px;
 }
 
+.smart-qr-frame {
+    background-color: #FFFFFF;
+    border: 1px solid #E2D3C8;
+    border-radius: 14px;
+    padding: 12px;
+    box-shadow: 0 2px 10px rgba(31, 26, 23, 0.08);
+}
+
 .smart-avatar {
     background-color: #F3D1BC;
     color: #873B1E;

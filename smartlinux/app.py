@@ -19,6 +19,7 @@ from smartlinux.modules.calls.module import CallsModule
 from smartlinux.modules.contacts.module import ContactsModule
 from smartlinux.modules.emoji.module import EmojiModule
 from smartlinux.modules.mms.module import MmsModule
+from smartlinux.modules.pairing.module import PairingModule
 from smartlinux.modules.sms.module import SmsModule
 
 
@@ -51,12 +52,15 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
             get_window=lambda: self,
         )
 
-        # Register all 5 independent feature modules
-        for module_cls in (SmsModule, MmsModule, CallsModule, ContactsModule, EmojiModule):
+        # Register all independent feature modules
+        for module_cls in (SmsModule, MmsModule, CallsModule, ContactsModule, EmojiModule, PairingModule):
             self._registry.register(module_cls(self._context))
 
         self._registry.initialize_all()
         self._build_layout()
+        self._events.subscribe("device.paired", self._on_device_paired)
+        self._events.subscribe("device.unpaired", self._on_device_unpaired)
+        self._refresh_sidebar_device()
 
         # Open SMS module by default
         self.navigate_to("sms")
@@ -154,22 +158,26 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         dev_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         dev_card.add_css_class("smart-device-card")
 
-        dev_name = Gtk.Label(label=device.device_name, xalign=0, wrap=True)
-        dev_name.add_css_class("heading")
-        dev_card.append(dev_name)
+        self._dev_name_lbl = Gtk.Label(label=device.device_name, xalign=0, wrap=True)
+        self._dev_name_lbl.add_css_class("heading")
+        dev_card.append(self._dev_name_lbl)
 
         status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        status_pill = Gtk.Label(label="Połączono" if device.is_connected else "Rozłączono")
-        status_pill.add_css_class("smart-status-pill")
+        self._dev_status_pill = Gtk.Label(label="Połączono" if device.is_connected else "Rozłączono")
+        self._dev_status_pill.add_css_class("smart-status-pill")
         batt_lbl = Gtk.Label(label=f"Bateria: {device.battery_level}%")
         batt_lbl.add_css_class("smart-muted")
-        status_row.append(status_pill)
+        status_row.append(self._dev_status_pill)
         status_row.append(batt_lbl)
         dev_card.append(status_row)
 
-        os_lbl = Gtk.Label(label=f"{device.model}\n{device.os_version} · {device.ip_address}", xalign=0, wrap=True)
-        os_lbl.add_css_class("smart-muted")
-        dev_card.append(os_lbl)
+        self._dev_os_lbl = Gtk.Label(
+            label=f"{device.model}\n{device.os_version} · {device.ip_address}",
+            xalign=0,
+            wrap=True,
+        )
+        self._dev_os_lbl.add_css_class("smart-muted")
+        dev_card.append(self._dev_os_lbl)
         inner.append(dev_card)
 
         # Loaded Modules Overview
@@ -195,7 +203,19 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         spacer.set_vexpand(True)
         inner.append(spacer)
 
-        # Footer: Dark/Light theme switcher + version
+        # Footer: Settings button + Dark/Light theme switcher + version
+        settings_btn = Gtk.Button()
+        settings_btn.add_css_class("flat")
+        settings_btn.add_css_class("smart-nav-btn")
+        settings_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        settings_icon = Gtk.Image.new_from_icon_name("emblem-system-symbolic")
+        settings_icon.set_pixel_size(18)
+        settings_box.append(settings_icon)
+        settings_box.append(Gtk.Label(label="Ustawienia"))
+        settings_btn.set_child(settings_box)
+        settings_btn.connect("clicked", self._on_open_settings)
+        inner.append(settings_btn)
+
         theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         theme_lbl = Gtk.Label(label="Tryb ciemny", xalign=0)
         theme_lbl.set_hexpand(True)
@@ -211,6 +231,11 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
         sidebar.append(inner)
         return sidebar
+
+    def _on_open_settings(self, _btn: Gtk.Button) -> None:
+        pairing_mod = self._registry.get_typed(PairingModule)
+        if pairing_mod is not None:
+            pairing_mod.open_settings_dialog()
 
     def _on_theme_toggled(self, _switch: Gtk.Switch, is_dark: bool) -> bool:
         self._is_dark_mode = is_dark
@@ -237,6 +262,25 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
     def show_toast(self, message: str) -> None:
         self._toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def _on_device_paired(self, **_payload: object) -> None:
+        self._refresh_sidebar_device()
+
+    def _on_device_unpaired(self, **_payload: object) -> None:
+        self._refresh_sidebar_device()
+
+    def _refresh_sidebar_device(self) -> None:
+        pairing_mod = self._registry.get_typed(PairingModule)
+        paired = pairing_mod.get_latest_paired_record() if pairing_mod is not None else None
+        if paired is not None:
+            self._dev_name_lbl.set_label(paired.device_name)
+            self._dev_status_pill.set_label("Sparowano (skeyx)")
+            self._dev_os_lbl.set_label(f"{paired.device_model}\nPair ID: {paired.pair_id} · {paired.mac_phone}")
+        else:
+            device = self._bridge.get_device_info()
+            self._dev_name_lbl.set_label(device.device_name)
+            self._dev_status_pill.set_label("Połączono" if device.is_connected else "Rozłączono")
+            self._dev_os_lbl.set_label(f"{device.model}\n{device.os_version} · {device.ip_address}")
 
     def shutdown_modules(self) -> None:
         self._registry.shutdown_all()
