@@ -97,7 +97,7 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
                 phone_number="+48 601 234 567",
                 contact_name="Anna Kowalska",
                 messages=[
-                    SmsMessage("m1", "+48 601 234 567", "Cześć! Testujesz już SmartLinux?", False, now - timedelta(minutes=18)),
+                    SmsMessage("m1", "+48 601 234 567", "Cześć! Testujesz już Smart-Linux?", False, now - timedelta(minutes=18)),
                     SmsMessage("m2", "+48 601 234 567", "Tak! Moduły SMS, MMS, Połączenia i Emoji działają super 😊", True, now - timedelta(minutes=15)),
                 ],
             ),
@@ -114,7 +114,7 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
             MmsMessage(
                 id="mms1",
                 recipients=["+48 601 234 567"],
-                subject="Zrzut ekranu SmartLinux",
+                subject="Zrzut ekranu Smart-Linux",
                 body="Przykładowy MMS testowy w module MMS 🚀",
                 attachments=[],
                 is_outgoing=True,

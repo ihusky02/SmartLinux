@@ -309,3 +309,156 @@ window.smartlinux-window.dark-mode .smart-emoji-cat-btn.active {
     background-color: #543C2F;
     color: #F7C7AA;
 }
+
+/* Settings: appearance scheme pills & theme selector cards */
+.smart-scheme-btn {
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-weight: 500;
+}
+
+.smart-scheme-btn.active {
+    background-color: #F3D1BC;
+    color: #873B1E;
+    border: 1px solid #DCAC8E;
+    font-weight: 700;
+}
+
+.smart-theme-card {
+    background-color: #FFFFFF;
+    border: 1px solid #E6D8CE;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.smart-theme-card:hover {
+    background-color: #FAF0E8;
+}
+
+.smart-theme-card.active {
+    border: 2px solid #C8552E;
+    background-color: #FFF7F2;
+}
+
+.smart-theme-swatch {
+    min-width: 18px;
+    min-height: 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+}
+
+.swatch-bg-peach { background-color: #FCF4EE; }
+.swatch-accent-peach { background-color: #C8552E; }
+.swatch-bg-ocean { background-color: #EFF6FC; }
+.swatch-accent-ocean { background-color: #247FD8; }
+.swatch-bg-sage { background-color: #EFF7F2; }
+.swatch-accent-sage { background-color: #2B7A4B; }
+.swatch-bg-slate { background-color: #F3F4F6; }
+.swatch-accent-slate { background-color: #475569; }
+
+window.smartlinux-window.dark-mode .smart-scheme-btn.active {
+    background-color: #543C2F;
+    color: #F7C7AA;
+    border-color: #7A5643;
+}
+
+window.smartlinux-window.dark-mode .smart-theme-card {
+    background-color: #332E2B;
+    border-color: #47403C;
+}
+
+window.smartlinux-window.dark-mode .smart-theme-card:hover {
+    background-color: #3D3632;
+}
+
+window.smartlinux-window.dark-mode .smart-theme-card.active {
+    border: 2px solid #F39B76;
+    background-color: #3E312B;
+}
+
+/* ======================== THEME: OCEAN (Ubuntu Touch Blue) ======================== */
+window.smartlinux-window.theme-ocean { background-color: #EFF6FC; }
+window.smartlinux-window.theme-ocean .smart-sidebar { background-color: #E3EFF9; border-right-color: #C9DFEF; }
+window.smartlinux-window.theme-ocean .smart-topbar { background-color: #E9F3FB; border-bottom-color: #C9DFEF; }
+window.smartlinux-window.theme-ocean .smart-content-surface { background-color: #FAFDFF; }
+window.smartlinux-window.theme-ocean .smart-device-card { background: linear-gradient(135deg, #D5EAFC 0%, #BBDDF9 100%); border-color: #A8CFE9; }
+window.smartlinux-window.theme-ocean .smart-card { background-color: #FFFFFF; border-color: #D2E3F0; }
+window.smartlinux-window.theme-ocean .smart-subtle-card { background-color: #EAF3FA; border-color: #D2E3F0; }
+window.smartlinux-window.theme-ocean .smart-avatar,
+window.smartlinux-window.theme-ocean .smart-avatar-lg { background-color: #CBE4FA; color: #16528E; }
+window.smartlinux-window.theme-ocean .smart-nav-btn.active { color: #247FD8; border-color: #BEDAF2; }
+window.smartlinux-window.theme-ocean .smart-bubble-in { background-color: #E4EFF8; color: #16222E; }
+window.smartlinux-window.theme-ocean .smart-bubble-out { background-color: #247FD8; color: #FFFFFF; }
+window.smartlinux-window.theme-ocean .smart-scheme-btn.active { background-color: #CBE4FA; color: #16528E; border-color: #9CC8F0; }
+window.smartlinux-window.theme-ocean .smart-theme-card.active { border-color: #247FD8; background-color: #F2F9FF; }
+
+window.smartlinux-window.theme-ocean.dark-mode { background-color: #171E26; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-sidebar { background-color: #1C242E; border-right-color: #2F3C4B; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-topbar { background-color: #1A222B; border-bottom-color: #2F3C4B; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-content-surface { background-color: #202A35; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-device-card { background: linear-gradient(135deg, #223548 0%, #1B2A3A 100%); border-color: #324961; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-card { background-color: #263240; border-color: #354557; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-subtle-card { background-color: #2B3847; border-color: #394A5E; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-nav-btn.active { background-color: #2C3A4A; color: #7CC2FF; border-color: #3D5269; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-bubble-in { background-color: #2D3B4B; color: #EAF2FA; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-bubble-out { background-color: #247FD8; color: #FFFFFF; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-scheme-btn.active { background-color: #284664; color: #8AC8FF; border-color: #3B648C; }
+window.smartlinux-window.theme-ocean.dark-mode .smart-theme-card.active { border-color: #7CC2FF; background-color: #243649; }
+
+/* ======================== THEME: SAGE (Natural Green) ======================== */
+window.smartlinux-window.theme-sage { background-color: #EFF7F2; }
+window.smartlinux-window.theme-sage .smart-sidebar { background-color: #E2F0E8; border-right-color: #C7DFD0; }
+window.smartlinux-window.theme-sage .smart-topbar { background-color: #E9F4ED; border-bottom-color: #C7DFD0; }
+window.smartlinux-window.theme-sage .smart-content-surface { background-color: #FAFDFA; }
+window.smartlinux-window.theme-sage .smart-device-card { background: linear-gradient(135deg, #D5ECDF 0%, #BEE0CC 100%); border-color: #A8D1BA; }
+window.smartlinux-window.theme-sage .smart-card { background-color: #FFFFFF; border-color: #CEE3D6; }
+window.smartlinux-window.theme-sage .smart-subtle-card { background-color: #E9F3ED; border-color: #CEE3D6; }
+window.smartlinux-window.theme-sage .smart-avatar,
+window.smartlinux-window.theme-sage .smart-avatar-lg { background-color: #C7E6D3; color: #195332; }
+window.smartlinux-window.theme-sage .smart-nav-btn.active { color: #2B7A4B; border-color: #BBDAC7; }
+window.smartlinux-window.theme-sage .smart-bubble-in { background-color: #E2EFE7; color: #16261D; }
+window.smartlinux-window.theme-sage .smart-bubble-out { background-color: #2B7A4B; color: #FFFFFF; }
+window.smartlinux-window.theme-sage .smart-scheme-btn.active { background-color: #C7E6D3; color: #195332; border-color: #9CCDA9; }
+window.smartlinux-window.theme-sage .smart-theme-card.active { border-color: #2B7A4B; background-color: #F2FAF5; }
+
+window.smartlinux-window.theme-sage.dark-mode { background-color: #17211C; }
+window.smartlinux-window.theme-sage.dark-mode .smart-sidebar { background-color: #1C2822; border-right-color: #2E4237; }
+window.smartlinux-window.theme-sage.dark-mode .smart-topbar { background-color: #1A2520; border-bottom-color: #2E4237; }
+window.smartlinux-window.theme-sage.dark-mode .smart-content-surface { background-color: #202E27; }
+window.smartlinux-window.theme-sage.dark-mode .smart-device-card { background: linear-gradient(135deg, #223B2D 0%, #1B2F24 100%); border-color: #325441; }
+window.smartlinux-window.theme-sage.dark-mode .smart-card { background-color: #25362D; border-color: #354D40; }
+window.smartlinux-window.theme-sage.dark-mode .smart-subtle-card { background-color: #2A3D33; border-color: #395245; }
+window.smartlinux-window.theme-sage.dark-mode .smart-nav-btn.active { background-color: #2A4034; color: #7ED9A4; border-color: #3C5C4A; }
+window.smartlinux-window.theme-sage.dark-mode .smart-bubble-in { background-color: #2C4035; color: #EAF6EF; }
+window.smartlinux-window.theme-sage.dark-mode .smart-bubble-out { background-color: #2B7A4B; color: #FFFFFF; }
+window.smartlinux-window.theme-sage.dark-mode .smart-scheme-btn.active { background-color: #254D37; color: #8DE0AE; border-color: #3A7053; }
+window.smartlinux-window.theme-sage.dark-mode .smart-theme-card.active { border-color: #7ED9A4; background-color: #233B2E; }
+
+/* ======================== THEME: SLATE (Minimalist Graphite) ======================== */
+window.smartlinux-window.theme-slate { background-color: #F3F4F6; }
+window.smartlinux-window.theme-slate .smart-sidebar { background-color: #E8EAEE; border-right-color: #D2D6DE; }
+window.smartlinux-window.theme-slate .smart-topbar { background-color: #ECEEF2; border-bottom-color: #D2D6DE; }
+window.smartlinux-window.theme-slate .smart-content-surface { background-color: #FCFCFD; }
+window.smartlinux-window.theme-slate .smart-device-card { background: linear-gradient(135deg, #E2E6EC 0%, #D3D9E2 100%); border-color: #C2CAD6; }
+window.smartlinux-window.theme-slate .smart-card { background-color: #FFFFFF; border-color: #D8DCE3; }
+window.smartlinux-window.theme-slate .smart-subtle-card { background-color: #EEF0F4; border-color: #D8DCE3; }
+window.smartlinux-window.theme-slate .smart-avatar,
+window.smartlinux-window.theme-slate .smart-avatar-lg { background-color: #D6DCE5; color: #2D3748; }
+window.smartlinux-window.theme-slate .smart-nav-btn.active { color: #334155; border-color: #C4CBD6; }
+window.smartlinux-window.theme-slate .smart-bubble-in { background-color: #E7EAEE; color: #1A202C; }
+window.smartlinux-window.theme-slate .smart-bubble-out { background-color: #475569; color: #FFFFFF; }
+window.smartlinux-window.theme-slate .smart-scheme-btn.active { background-color: #D6DCE5; color: #1E293B; border-color: #B4BECC; }
+window.smartlinux-window.theme-slate .smart-theme-card.active { border-color: #475569; background-color: #F4F6F9; }
+
+window.smartlinux-window.theme-slate.dark-mode { background-color: #181A1E; }
+window.smartlinux-window.theme-slate.dark-mode .smart-sidebar { background-color: #1E2026; border-right-color: #323640; }
+window.smartlinux-window.theme-slate.dark-mode .smart-topbar { background-color: #1C1E23; border-bottom-color: #323640; }
+window.smartlinux-window.theme-slate.dark-mode .smart-content-surface { background-color: #23262D; }
+window.smartlinux-window.theme-slate.dark-mode .smart-device-card { background: linear-gradient(135deg, #2D313B 0%, #242730 100%); border-color: #3E4350; }
+window.smartlinux-window.theme-slate.dark-mode .smart-card { background-color: #2A2D35; border-color: #3B404C; }
+window.smartlinux-window.theme-slate.dark-mode .smart-subtle-card { background-color: #30343D; border-color: #414654; }
+window.smartlinux-window.theme-slate.dark-mode .smart-nav-btn.active { background-color: #333742; color: #CBD5E1; border-color: #494F5E; }
+window.smartlinux-window.theme-slate.dark-mode .smart-bubble-in { background-color: #323640; color: #F1F5F9; }
+window.smartlinux-window.theme-slate.dark-mode .smart-bubble-out { background-color: #475569; color: #FFFFFF; }
+window.smartlinux-window.theme-slate.dark-mode .smart-scheme-btn.active { background-color: #3B4252; color: #E2E8F0; border-color: #556075; }
+window.smartlinux-window.theme-slate.dark-mode .smart-theme-card.active { border-color: #94A3B8; background-color: #2F343E; }

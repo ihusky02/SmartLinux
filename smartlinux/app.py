@@ -11,15 +11,16 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk
 
-from smartlinux import __version__
 from smartlinux.core.bridge import MockUbuntuTouchBridge, UbuntuTouchBridge
 from smartlinux.core.icons import register_app_icons
 from smartlinux.core.registry import AppContext, EventBus, ModuleRegistry
+from smartlinux.core.settings import AVAILABLE_THEMES, AppSettings
 from smartlinux.modules.calls.module import CallsModule
 from smartlinux.modules.contacts.module import ContactsModule
 from smartlinux.modules.emoji.module import EmojiModule
 from smartlinux.modules.mms.module import MmsModule
 from smartlinux.modules.pairing.module import PairingModule
+from smartlinux.modules.settings.module import SettingsModule
 from smartlinux.modules.sms.module import SmsModule
 
 
@@ -27,7 +28,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
     """Main modular desktop window modeled in a warm peachy Phone Link / Libadwaita layout."""
 
     def __init__(self, app: Adw.Application, bridge: UbuntuTouchBridge) -> None:
-        super().__init__(application=app, title="SmartLinux — Ubuntu Touch")
+        super().__init__(application=app, title="Smart-Linux — Ubuntu Touch")
         self.set_default_size(1140, 720)
         self.add_css_class("smartlinux-window")
 
@@ -53,13 +54,19 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         )
 
         # Register all independent feature modules
-        for module_cls in (SmsModule, MmsModule, CallsModule, ContactsModule, EmojiModule, PairingModule):
+        for module_cls in (SmsModule, MmsModule, CallsModule, ContactsModule, EmojiModule, PairingModule, SettingsModule):
             self._registry.register(module_cls(self._context))
 
         self._registry.initialize_all()
         self._build_layout()
         self._events.subscribe("device.paired", self._on_device_paired)
         self._events.subscribe("device.unpaired", self._on_device_unpaired)
+        self._events.subscribe("appearance.changed", self._on_appearance_changed)
+        Adw.StyleManager.get_default().connect("notify::dark", self._on_system_dark_changed)
+
+        settings_mod = self._registry.get_typed(SettingsModule)
+        if settings_mod is not None:
+            self.apply_appearance(settings_mod.current_settings)
         self._refresh_sidebar_device()
 
         # Open SMS module by default
@@ -143,7 +150,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         brand_icon = Gtk.Image.new_from_icon_name("phone-symbolic")
         brand_icon.set_pixel_size(26)
         brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        b_title = Gtk.Label(label="SmartLinux", xalign=0)
+        b_title = Gtk.Label(label="Smart-Linux", xalign=0)
         b_title.add_css_class("title-3")
         b_sub = Gtk.Label(label="Mostek Ubuntu Touch", xalign=0)
         b_sub.add_css_class("smart-muted")
@@ -203,50 +210,42 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         spacer.set_vexpand(True)
         inner.append(spacer)
 
-        # Footer: Settings button + Dark/Light theme switcher + version
-        settings_btn = Gtk.Button()
-        settings_btn.add_css_class("flat")
-        settings_btn.add_css_class("smart-nav-btn")
-        settings_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        settings_icon = Gtk.Image.new_from_icon_name("emblem-system-symbolic")
-        settings_icon.set_pixel_size(18)
-        settings_box.append(settings_icon)
-        settings_box.append(Gtk.Label(label="Ustawienia"))
-        settings_btn.set_child(settings_box)
-        settings_btn.connect("clicked", self._on_open_settings)
-        inner.append(settings_btn)
-
-        theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        theme_lbl = Gtk.Label(label="Tryb ciemny", xalign=0)
-        theme_lbl.set_hexpand(True)
-        theme_switch = Gtk.Switch()
-        theme_switch.connect("state-set", self._on_theme_toggled)
-        theme_row.append(theme_lbl)
-        theme_row.append(theme_switch)
-        inner.append(theme_row)
-
-        ver_lbl = Gtk.Label(label=f"SmartLinux v{__version__}", xalign=0)
-        ver_lbl.add_css_class("smart-muted")
-        inner.append(ver_lbl)
-
         sidebar.append(inner)
         return sidebar
 
-    def _on_open_settings(self, _btn: Gtk.Button) -> None:
-        pairing_mod = self._registry.get_typed(PairingModule)
-        if pairing_mod is not None:
-            pairing_mod.open_settings_dialog()
+    def _on_appearance_changed(self, settings: Optional[AppSettings] = None, **_payload: object) -> None:
+        if settings is not None:
+            self.apply_appearance(settings)
 
-    def _on_theme_toggled(self, _switch: Gtk.Switch, is_dark: bool) -> bool:
+    def _on_system_dark_changed(self, style_mgr: Adw.StyleManager, _pspec: object) -> None:
+        settings_mod = self._registry.get_typed(SettingsModule)
+        if settings_mod is not None and settings_mod.current_settings.color_scheme == "system":
+            self._set_dark_css(style_mgr.get_dark())
+
+    def _set_dark_css(self, is_dark: bool) -> None:
         self._is_dark_mode = is_dark
-        style_mgr = Adw.StyleManager.get_default()
         if is_dark:
-            style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
             self.add_css_class("dark-mode")
         else:
-            style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
             self.remove_css_class("dark-mode")
-        return False
+
+    def apply_appearance(self, settings: AppSettings) -> None:
+        """Applies the chosen color theme palette and Light/Dark/System color scheme."""
+        clean = settings.normalized()
+        for theme in AVAILABLE_THEMES:
+            self.remove_css_class(f"theme-{theme.theme_id}")
+        self.add_css_class(f"theme-{clean.theme}")
+
+        style_mgr = Adw.StyleManager.get_default()
+        if clean.color_scheme == "dark":
+            style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            self._set_dark_css(True)
+        elif clean.color_scheme == "system":
+            style_mgr.set_color_scheme(Adw.ColorScheme.DEFAULT)
+            self._set_dark_css(style_mgr.get_dark())
+        else:
+            style_mgr.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+            self._set_dark_css(False)
 
     def navigate_to(self, module_id: str) -> None:
         module = self._registry.get(module_id)

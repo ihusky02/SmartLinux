@@ -71,6 +71,9 @@ class PairingModule(SmartModule):
         self.context.notify_toast(f"Rotacja klucza przy ponownym parowaniu: {state_txt}.")
 
     def open_settings_dialog(self) -> None:
+        if self.context.registry.get("settings") is not None:
+            self.context.navigate_to("settings")
+            return
         parent = self.context.get_window()
         win = SmartLinuxSettingsWindow(parent, self)
         win.present()
@@ -102,7 +105,7 @@ class PairingModule(SmartModule):
 
         desc = Gtk.Label(
             label=(
-                "Zeskanuj ten kod w aplikacji SmartLinux Touch na telefonie. "
+                "Zeskanuj ten kod w aplikacji Smart-Linux Touch na telefonie. "
                 "Po zeskanowaniu oba urządzenia utworzą wspólny klucz powiązany "
                 "z adresami MAC (X25519 + HKDF-SHA256) i zapiszą go w zaszyfrowanej "
                 "formie (AES-256-GCM) w folderze skeyx."

@@ -1,4 +1,4 @@
-# SmartLinux
+# Smart-Linux
 
 Modułowa aplikacja desktopowa dla Ubuntu (Python 3 + GTK4 + Libadwaita) przygotowana do integracji ze smartfonem z systemem **Ubuntu Touch** (Lomiri / `oFono` / `nuntium`).
 

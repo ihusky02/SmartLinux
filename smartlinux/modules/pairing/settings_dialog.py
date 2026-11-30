@@ -18,7 +18,7 @@ class SmartLinuxSettingsWindow(Adw.Window):
     """Modal Settings window for deleting `skeyx` keys and initiating clean re-pairing."""
 
     def __init__(self, parent: Gtk.Window, pairing_module: PairingModule) -> None:
-        super().__init__(transient_for=parent, modal=True, title="Ustawienia SmartLinux")
+        super().__init__(transient_for=parent, modal=True, title="Ustawienia Smart-Linux")
         self.set_default_size(600, 560)
         self._pairing = pairing_module
         self._keys_list_box: Gtk.Box | None = None
