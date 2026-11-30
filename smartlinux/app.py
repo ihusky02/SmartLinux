@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk
 
 from smartlinux.core.bridge import MockUbuntuTouchBridge, UbuntuTouchBridge
+from smartlinux.core.i18n import set_language, t
 from smartlinux.core.icons import register_app_icons
 from smartlinux.core.registry import AppContext, EventBus, ModuleRegistry
 from smartlinux.core.settings import AVAILABLE_THEMES, AppSettings
@@ -28,7 +29,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
     """Main modular desktop window modeled in a warm peachy Phone Link / Libadwaita layout."""
 
     def __init__(self, app: Adw.Application, bridge: UbuntuTouchBridge) -> None:
-        super().__init__(application=app, title="Smart-Linux — Ubuntu Touch")
+        super().__init__(application=app, title="Smart-Linux")
         self.set_default_size(1140, 720)
         self.add_css_class("smartlinux-window")
 
@@ -58,13 +59,18 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
             self._registry.register(module_cls(self._context))
 
         self._registry.initialize_all()
+
+        settings_mod = self._registry.get_typed(SettingsModule)
+        if settings_mod is not None:
+            set_language(settings_mod.current_settings.language)
+
         self._build_layout()
         self._events.subscribe("device.paired", self._on_device_paired)
         self._events.subscribe("device.unpaired", self._on_device_unpaired)
         self._events.subscribe("appearance.changed", self._on_appearance_changed)
+        self._events.subscribe("language.changed", self._on_language_changed)
         Adw.StyleManager.get_default().connect("notify::dark", self._on_system_dark_changed)
 
-        settings_mod = self._registry.get_typed(SettingsModule)
         if settings_mod is not None:
             self.apply_appearance(settings_mod.current_settings)
         self._refresh_sidebar_device()
@@ -73,6 +79,12 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         self.navigate_to("sms")
 
     def _build_layout(self) -> None:
+        self._nav_buttons = {}
+        self._stack = Gtk.Stack()
+        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._stack.set_hexpand(True)
+        self._stack.set_vexpand(True)
+
         root_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         header_bar = Adw.HeaderBar()
@@ -111,7 +123,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
             btn.add_css_class("smart-nav-btn")
             btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             btn_box.append(module.create_icon_widget(20))
-            btn_box.append(Gtk.Label(label=module.title))
+            btn_box.append(Gtk.Label(label=module.get_title()))
             btn.set_child(btn_box)
             btn.connect("clicked", lambda _b, mid=module.module_id: self.navigate_to(mid))
             self._nav_buttons[module.module_id] = btn
@@ -152,7 +164,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         b_title = Gtk.Label(label="Smart-Linux", xalign=0)
         b_title.add_css_class("title-3")
-        b_sub = Gtk.Label(label="Mostek Ubuntu Touch", xalign=0)
+        b_sub = Gtk.Label(label=t("app.subtitle"), xalign=0)
         b_sub.add_css_class("smart-muted")
         brand_text.append(b_title)
         brand_text.append(b_sub)
@@ -170,9 +182,11 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         dev_card.append(self._dev_name_lbl)
 
         status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._dev_status_pill = Gtk.Label(label="Połączono" if device.is_connected else "Rozłączono")
+        self._dev_status_pill = Gtk.Label(
+            label=t("app.status.connected") if device.is_connected else t("app.status.disconnected")
+        )
         self._dev_status_pill.add_css_class("smart-status-pill")
-        batt_lbl = Gtk.Label(label=f"Bateria: {device.battery_level}%")
+        batt_lbl = Gtk.Label(label=t("app.battery", level=device.battery_level))
         batt_lbl.add_css_class("smart-muted")
         status_row.append(self._dev_status_pill)
         status_row.append(batt_lbl)
@@ -188,7 +202,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         inner.append(dev_card)
 
         # Loaded Modules Overview
-        mod_hdr = Gtk.Label(label="ZAŁADOWANE MODUŁY", xalign=0)
+        mod_hdr = Gtk.Label(label=t("app.loaded_modules"), xalign=0)
         mod_hdr.add_css_class("smart-muted")
         inner.append(mod_hdr)
 
@@ -197,9 +211,9 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         for mod in self._registry.navigation_modules():
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             row.append(mod.create_icon_widget(20))
-            lbl = Gtk.Label(label=mod.title, xalign=0)
+            lbl = Gtk.Label(label=mod.get_title(), xalign=0)
             lbl.set_hexpand(True)
-            state = Gtk.Label(label="Aktywny")
+            state = Gtk.Label(label=t("app.module_active"))
             state.add_css_class("smart-status-pill")
             row.append(lbl)
             row.append(state)
@@ -216,6 +230,16 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
     def _on_appearance_changed(self, settings: Optional[AppSettings] = None, **_payload: object) -> None:
         if settings is not None:
             self.apply_appearance(settings)
+
+    def _on_language_changed(self, language: str = "", **_payload: object) -> None:
+        if not language:
+            return
+        pack = set_language(language)
+        active_tab = self._stack.get_visible_child_name() or "settings"
+        self._build_layout()
+        self._refresh_sidebar_device()
+        self.navigate_to(active_tab)
+        self.show_toast(t("settings.language_changed_toast", language=pack.native_name))
 
     def _on_system_dark_changed(self, style_mgr: Adw.StyleManager, _pspec: object) -> None:
         settings_mod = self._registry.get_typed(SettingsModule)
@@ -273,12 +297,14 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         paired = pairing_mod.get_latest_paired_record() if pairing_mod is not None else None
         if paired is not None:
             self._dev_name_lbl.set_label(paired.device_name)
-            self._dev_status_pill.set_label("Sparowano (skeyx)")
+            self._dev_status_pill.set_label(t("app.status.paired_skeyx"))
             self._dev_os_lbl.set_label(f"{paired.device_model}\nPair ID: {paired.pair_id} · {paired.mac_phone}")
         else:
             device = self._bridge.get_device_info()
             self._dev_name_lbl.set_label(device.device_name)
-            self._dev_status_pill.set_label("Połączono" if device.is_connected else "Rozłączono")
+            self._dev_status_pill.set_label(
+                t("app.status.connected") if device.is_connected else t("app.status.disconnected")
+            )
             self._dev_os_lbl.set_label(f"{device.model}\n{device.os_version} · {device.ip_address}")
 
     def shutdown_modules(self) -> None:

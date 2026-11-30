@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
+from smartlinux.core.i18n import t
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.pairing import (
     DEFAULT_PAIRING_TTL_SECONDS,
@@ -57,6 +58,9 @@ class PairingModule(SmartModule):
         self._paired_list_box: Optional[Gtk.Box] = None
         self._demo_btn: Optional[Gtk.Button] = None
 
+    def get_title(self) -> str:
+        return t("nav.pairing")
+
     @property
     def desktop_store(self) -> SkeyxStore:
         return self._desktop_store
@@ -67,8 +71,8 @@ class PairingModule(SmartModule):
 
     def set_allow_repair(self, enabled: bool) -> None:
         self._server.allow_repair = enabled
-        state_txt = "włączona" if enabled else "wyłączona"
-        self.context.notify_toast(f"Rotacja klucza przy ponownym parowaniu: {state_txt}.")
+        state_txt = t("pairing.state_enabled") if enabled else t("pairing.state_disabled")
+        self.context.notify_toast(t("pairing.rotation_toast", state=state_txt))
 
     def open_settings_dialog(self) -> None:
         if self.context.registry.get("settings") is not None:
@@ -99,20 +103,11 @@ class PairingModule(SmartModule):
         left_card.add_css_class("smart-card")
         left_card.set_margin_end(4)
 
-        hdr = Gtk.Label(label="Parowanie z Ubuntu Touch (Kod QR)", xalign=0)
+        hdr = Gtk.Label(label=t("pairing.header"), xalign=0)
         hdr.add_css_class("title-4")
         left_card.append(hdr)
 
-        desc = Gtk.Label(
-            label=(
-                "Zeskanuj ten kod w aplikacji Smart-Linux Touch na telefonie. "
-                "Po zeskanowaniu oba urządzenia utworzą wspólny klucz powiązany "
-                "z adresami MAC (X25519 + HKDF-SHA256) i zapiszą go w zaszyfrowanej "
-                "formie (AES-256-GCM) w folderze skeyx."
-            ),
-            xalign=0,
-            wrap=True,
-        )
+        desc = Gtk.Label(label=t("pairing.description"), xalign=0, wrap=True)
         desc.add_css_class("smart-muted")
         left_card.append(desc)
 
@@ -126,7 +121,7 @@ class PairingModule(SmartModule):
         qr_wrap.append(self._qr_image)
         left_card.append(qr_wrap)
 
-        self._countdown_label = Gtk.Label(label="Generowanie sesji parowania...", xalign=0.5)
+        self._countdown_label = Gtk.Label(label=t("pairing.generating"), xalign=0.5)
         self._countdown_label.add_css_class("heading")
         left_card.append(self._countdown_label)
 
@@ -134,16 +129,16 @@ class PairingModule(SmartModule):
         info_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         info_card.add_css_class("smart-subtle-card")
 
-        self._endpoint_label = Gtk.Label(label="Serwer: uruchamianie...", xalign=0, wrap=True, selectable=True)
+        self._endpoint_label = Gtk.Label(label=t("pairing.server_starting"), xalign=0, wrap=True, selectable=True)
         self._endpoint_label.add_css_class("smart-muted")
         info_card.append(self._endpoint_label)
 
-        self._mac_label = Gtk.Label(label=f"MAC komputera: {self._server.pc_mac}", xalign=0, selectable=True)
+        self._mac_label = Gtk.Label(label=t("pairing.pc_mac", mac=self._server.pc_mac), xalign=0, selectable=True)
         self._mac_label.add_css_class("smart-muted")
         info_card.append(self._mac_label)
 
         self._skeyx_path_label = Gtk.Label(
-            label=f"Folder skeyx (PC): {self._desktop_store.skeyx_dir}",
+            label=t("pairing.skeyx_folder", path=self._desktop_store.skeyx_dir),
             xalign=0,
             wrap=True,
             selectable=True,
@@ -156,15 +151,13 @@ class PairingModule(SmartModule):
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         btn_row.set_homogeneous(True)
 
-        refresh_btn = Gtk.Button(label="Nowy kod QR")
+        refresh_btn = Gtk.Button(label=t("pairing.new_qr_btn"))
         refresh_btn.connect("clicked", lambda _b: self._regenerate_qr_session())
         btn_row.append(refresh_btn)
 
-        self._demo_btn = Gtk.Button(label="Symuluj telefon UT")
+        self._demo_btn = Gtk.Button(label=t("pairing.demo_btn"))
         self._demo_btn.add_css_class("suggested-action")
-        self._demo_btn.set_tooltip_text(
-            "Wykonuje pełne parowanie (HTTP + X25519 + MAC-HKDF) i zapisuje zaszyfrowany klucz w skeyx na PC oraz w symulowanym folderze telefonu."
-        )
+        self._demo_btn.set_tooltip_text(t("pairing.demo_tooltip"))
         self._demo_btn.connect("clicked", lambda _b: self._run_demo_phone_pairing())
         btn_row.append(self._demo_btn)
         left_card.append(btn_row)
@@ -178,25 +171,21 @@ class PairingModule(SmartModule):
         right_col.set_vexpand(True)
 
         right_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        right_hdr = Gtk.Label(label="Sparowane urządzenia (skeyx)", xalign=0)
+        right_hdr = Gtk.Label(label=t("pairing.paired_devices_header"), xalign=0)
         right_hdr.add_css_class("title-4")
         right_hdr.set_hexpand(True)
         right_hdr_row.append(right_hdr)
 
-        settings_btn = Gtk.Button(label="Ustawienia kluczy")
+        settings_btn = Gtk.Button(label=t("pairing.key_settings_btn"))
         settings_btn.connect("clicked", lambda _b: self.open_settings_dialog())
         right_hdr_row.append(settings_btn)
 
-        reload_btn = Gtk.Button(label="Odśwież")
+        reload_btn = Gtk.Button(label=t("pairing.refresh_btn"))
         reload_btn.connect("clicked", lambda _b: self._refresh_paired_list())
         right_hdr_row.append(reload_btn)
         right_col.append(right_hdr_row)
 
-        right_sub = Gtk.Label(
-            label="Każdy klucz jest powiązany z parą adresów MAC obu urządzeń i przechowywany w zaszyfrowanym pliku .skeyx (chmod 600).",
-            xalign=0,
-            wrap=True,
-        )
+        right_sub = Gtk.Label(label=t("pairing.paired_devices_sub"), xalign=0, wrap=True)
         right_sub.add_css_class("smart-muted")
         right_col.append(right_sub)
 
@@ -211,32 +200,40 @@ class PairingModule(SmartModule):
 
         root.append(right_col)
 
+        # If an active session already exists (e.g., after live language switch), render it immediately
+        if self._session is not None and not self._session.payload.is_expired and not self._session.consumed:
+            self._render_existing_session()
         self._refresh_paired_list()
         return root
+
+    def _render_existing_session(self) -> None:
+        if self._session is None:
+            return
+        svg_markup = self._session.render_qr_svg(pixel_size=240)
+        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg_markup.encode("utf-8")))
+        if self._qr_image is not None:
+            self._qr_image.set_from_paintable(texture)
+        if self._endpoint_label is not None:
+            p = self._session.payload
+            self._endpoint_label.set_label(t("pairing.server_endpoint", ip=p.pc_ip, port=p.pc_port))
+        if self._mac_label is not None:
+            self._mac_label.set_label(t("pairing.pc_mac", mac=self._session.payload.pc_mac))
+        self._update_countdown_label()
 
     def on_activated(self) -> None:
         if self._session is None or self._session.payload.is_expired or self._session.consumed:
             self._regenerate_qr_session()
         else:
-            self._update_countdown_label()
+            self._render_existing_session()
         self._refresh_paired_list()
 
     def _regenerate_qr_session(self) -> None:
         try:
             self._session = self._server.create_session(ttl_seconds=DEFAULT_PAIRING_TTL_SECONDS)
-            svg_markup = self._session.render_qr_svg(pixel_size=240)
-            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg_markup.encode("utf-8")))
-            if self._qr_image is not None:
-                self._qr_image.set_from_paintable(texture)
-            if self._endpoint_label is not None:
-                p = self._session.payload
-                self._endpoint_label.set_label(f"Serwer parowania: http://{p.pc_ip}:{p.pc_port}")
-            if self._mac_label is not None:
-                self._mac_label.set_label(f"MAC komputera: {self._session.payload.pc_mac}")
-            self._update_countdown_label()
+            self._render_existing_session()
             self._ensure_timer_running()
         except Exception as exc:
-            self.context.notify_toast(f"Błąd generowania kodu QR: {exc}")
+            self.context.notify_toast(t("pairing.qr_error", error=exc))
 
     def _ensure_timer_running(self) -> None:
         if self._timer_id is None:
@@ -250,13 +247,13 @@ class PairingModule(SmartModule):
         if self._countdown_label is None or self._session is None:
             return
         if self._session.consumed:
-            self._countdown_label.set_label("Kod QR wykorzystany — wygeneruj nowy, aby dodać kolejne urządzenie")
+            self._countdown_label.set_label(t("pairing.qr_used"))
             return
         remaining = self._session.remaining_seconds
         if remaining <= 0:
-            self._countdown_label.set_label("Kod QR wygasł — kliknij „Nowy kod QR”")
+            self._countdown_label.set_label(t("pairing.qr_expired"))
         else:
-            self._countdown_label.set_label(f"Kod ważny jeszcze: {remaining} s")
+            self._countdown_label.set_label(t("pairing.qr_valid", seconds=remaining))
 
     def _run_demo_phone_pairing(self) -> None:
         if self._session is None or self._session.payload.is_expired or self._session.consumed:
@@ -291,11 +288,11 @@ class PairingModule(SmartModule):
         if self._demo_btn is not None:
             self._demo_btn.set_sensitive(True)
         if ok:
-            self.context.notify_toast("Sparowano! Klucze skeyx zapisano na PC i w folderze telefonu.")
+            self.context.notify_toast(t("pairing.demo_success"))
             self._update_countdown_label()
             self._refresh_paired_list()
         else:
-            self.context.notify_toast(f"Błąd parowania: {detail}")
+            self.context.notify_toast(t("pairing.demo_error", error=detail))
         return False
 
     def _on_device_paired_background(self, record: PairedKeyRecord) -> None:
@@ -306,7 +303,7 @@ class PairingModule(SmartModule):
         self._refresh_paired_list()
         self.context.events.publish("device.paired", record=record)
         self.context.notify_toast(
-            f"Sparowano z {record.device_name} (ID: {record.pair_id}, Gen #{record.key_generation})"
+            t("pairing.paired_toast", name=record.device_name, pair_id=record.pair_id, gen=record.key_generation)
         )
         return False
 
@@ -317,7 +314,7 @@ class PairingModule(SmartModule):
         self.context.events.publish("device.unpaired", pair_id=pair_id)
         self._regenerate_qr_session()
         self._refresh_paired_list()
-        self.context.notify_toast(f"Telefon rozparował urządzenie ({pair_id}) — wygenerowano nowy kod QR.")
+        self.context.notify_toast(t("pairing.remote_unpaired_toast", pair_id=pair_id))
         return False
 
     def delete_key_and_initiate_repair(self, pair_id: str) -> None:
@@ -343,7 +340,7 @@ class PairingModule(SmartModule):
         self._regenerate_qr_session()
         self._refresh_paired_list()
         self.context.navigate_to(self.module_id)
-        self.context.notify_toast("Usunięto klucz z skeyx i wygenerowano nowy kod QR do ponownego parowania.")
+        self.context.notify_toast(t("pairing.deleted_toast"))
 
     def wipe_all_keys_and_initiate_repair(self) -> None:
         """Securely wipes all (including corrupted) skeyx files and initiates fresh QR pairing."""
@@ -362,9 +359,7 @@ class PairingModule(SmartModule):
         self._regenerate_qr_session()
         self._refresh_paired_list()
         self.context.navigate_to(self.module_id)
-        self.context.notify_toast(
-            f"Wyczyszczono klucze skeyx ({removed}) i rozpoczęto nowe parowanie kodem QR."
-        )
+        self.context.notify_toast(t("pairing.wiped_toast", count=removed))
 
     def _refresh_paired_list(self) -> None:
         if self._paired_list_box is None:
@@ -376,16 +371,9 @@ class PairingModule(SmartModule):
         if not records:
             empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             empty_card.add_css_class("smart-subtle-card")
-            lbl1 = Gtk.Label(label="Brak sparowanych urządzeń", xalign=0)
+            lbl1 = Gtk.Label(label=t("pairing.empty_title"), xalign=0)
             lbl1.add_css_class("heading")
-            lbl2 = Gtk.Label(
-                label=(
-                    "Zeskanuj kod QR telefonem z Ubuntu Touch lub użyj przycisku "
-                    "„Symuluj telefon UT”, aby przetestować generowanie szyfrowanych kluczy w skeyx."
-                ),
-                xalign=0,
-                wrap=True,
-            )
+            lbl2 = Gtk.Label(label=t("pairing.empty_desc"), xalign=0, wrap=True)
             lbl2.add_css_class("smart-muted")
             empty_card.append(lbl1)
             empty_card.append(lbl2)
@@ -402,21 +390,29 @@ class PairingModule(SmartModule):
             name_lbl.set_hexpand(True)
             top_row.append(name_lbl)
 
-            status_lbl = Gtk.Label(label="Zweryfikowano" if rec.confirmed else "Oczekuje ACK")
+            status_lbl = Gtk.Label(
+                label=t("pairing.status_verified") if rec.confirmed else t("pairing.status_pending")
+            )
             status_lbl.add_css_class("smart-status-pill")
             top_row.append(status_lbl)
 
-            unpair_btn = Gtk.Button(label="Rozparuj")
+            unpair_btn = Gtk.Button(label=t("pairing.unpair_btn"))
             unpair_btn.add_css_class("destructive-action")
             unpair_btn.connect("clicked", lambda _b, pid=rec.pair_id: self._unpair_device(pid))
             top_row.append(unpair_btn)
             card.append(top_row)
 
             meta_lbl = Gtk.Label(
-                label=(
-                    f"Model: {rec.device_model} · Pair ID: {rec.pair_id} · Gen #{rec.key_generation}\n"
-                    f"MAC PC: {rec.mac_pc}  ↔  MAC Telefon: {rec.mac_phone}\n"
-                    f"Szyfrowanie: {rec.cipher} ({rec.kdf}) · Plik: {rec.file_path}"
+                label=t(
+                    "pairing.device_meta",
+                    model=rec.device_model,
+                    pair_id=rec.pair_id,
+                    gen=rec.key_generation,
+                    mac_pc=rec.mac_pc,
+                    mac_phone=rec.mac_phone,
+                    cipher=rec.cipher,
+                    kdf=rec.kdf,
+                    path=rec.file_path,
                 ),
                 xalign=0,
                 wrap=True,

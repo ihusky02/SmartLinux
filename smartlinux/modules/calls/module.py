@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
+from smartlinux.core.i18n import t
 from smartlinux.core.models import CallStatus
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
@@ -36,6 +37,9 @@ class CallsModule(SmartModule):
         self._answer_btn: Optional[Gtk.Button] = None
         self._history_box: Optional[Gtk.Box] = None
 
+    def get_title(self) -> str:
+        return t("nav.calls")
+
     def on_initialize(self) -> None:
         self.context.events.subscribe("calls.dial_number", self._on_dial_event)
         self.context.events.subscribe("calls.incoming", self._on_incoming_event)
@@ -53,7 +57,7 @@ class CallsModule(SmartModule):
         self.service.receive_incoming(phone_number, resolved)
         self._update_call_banner()
         self._render_history()
-        self.context.notify_toast(f"Połączenie przychodzące: {resolved}")
+        self.context.notify_toast(t("calls.incoming_toast", name=resolved))
 
     def build_view(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
@@ -69,13 +73,13 @@ class CallsModule(SmartModule):
         left_col.set_hexpand(True)
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        title = Gtk.Label(label="Połączenia głosowe", xalign=0)
+        title = Gtk.Label(label=t("calls.header"), xalign=0)
         title.add_css_class("title-2")
         title.set_hexpand(True)
         hdr.append(title)
 
-        sim_btn = Gtk.Button(label="Symuluj połączenie")
-        sim_btn.set_tooltip_text("Testuje odbieranie połączenia przychodzącego z Ubuntu Touch")
+        sim_btn = Gtk.Button(label=t("calls.simulate_btn"))
+        sim_btn.set_tooltip_text(t("calls.simulate_tooltip"))
         sim_btn.connect(
             "clicked",
             lambda _b: self.context.events.publish(
@@ -100,13 +104,13 @@ class CallsModule(SmartModule):
         call_card.append(self._call_sub_lbl)
 
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        answer_btn = Gtk.Button(label="Odbierz")
+        answer_btn = Gtk.Button(label=t("calls.answer"))
         answer_btn.add_css_class("smart-call-btn")
         answer_btn.connect("clicked", lambda _b: self._on_answer_clicked())
         self._answer_btn = answer_btn
         btn_row.append(answer_btn)
 
-        hangup_btn = Gtk.Button(label="Zakończ / Odrzuć")
+        hangup_btn = Gtk.Button(label=t("calls.hangup"))
         hangup_btn.add_css_class("smart-hangup-btn")
         hangup_btn.connect("clicked", lambda _b: self._on_hangup_clicked())
         btn_row.append(hangup_btn)
@@ -115,7 +119,7 @@ class CallsModule(SmartModule):
         self._active_call_card = call_card
         left_col.append(call_card)
 
-        hist_title = Gtk.Label(label="Ostatnie połączenia", xalign=0)
+        hist_title = Gtk.Label(label=t("calls.recent_calls"), xalign=0)
         hist_title.add_css_class("heading")
         left_col.append(hist_title)
 
@@ -136,7 +140,7 @@ class CallsModule(SmartModule):
         dialer_card.set_vexpand(True)
 
         input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        num_entry = Gtk.Entry(placeholder_text="Wpisz numer telefonu...")
+        num_entry = Gtk.Entry(placeholder_text=t("calls.number_placeholder"))
         num_entry.set_hexpand(True)
         num_entry.connect("activate", lambda _e: self._on_dial_button_clicked())
         self._number_entry = num_entry
@@ -144,7 +148,7 @@ class CallsModule(SmartModule):
 
         back_btn = Gtk.Button(icon_name="edit-clear-symbolic")
         back_btn.add_css_class("flat")
-        back_btn.set_tooltip_text("Usuń ostatnią cyfrę")
+        back_btn.set_tooltip_text(t("calls.backspace_tooltip"))
         back_btn.connect("clicked", lambda _b: self._backspace_digit())
         input_row.append(back_btn)
         dialer_card.append(input_row)
@@ -185,13 +189,14 @@ class CallsModule(SmartModule):
 
         dialer_card.append(grid)
 
-        dial_btn = Gtk.Button(label="Zadzwoń")
+        dial_btn = Gtk.Button(label=t("calls.dial_btn"))
         dial_btn.add_css_class("smart-call-btn")
         dial_btn.connect("clicked", lambda _b: self._on_dial_button_clicked())
         dialer_card.append(dial_btn)
 
         root.append(dialer_card)
 
+        self._update_call_banner()
         self._render_history()
         return root
 
@@ -220,7 +225,7 @@ class CallsModule(SmartModule):
             return
         number = self._number_entry.get_text().strip()
         if not number:
-            self.context.notify_toast("Wpisz numer telefonu przed połączeniem.")
+            self.context.notify_toast(t("calls.enter_number_toast"))
             return
         self._start_outgoing_call(number, self._resolve_contact_name(number))
 
@@ -230,20 +235,20 @@ class CallsModule(SmartModule):
         self._update_call_banner()
         self._start_timer()
         self._render_history()
-        self.context.notify_toast(f"Łączenie z {resolved}...")
+        self.context.notify_toast(t("calls.dialing_toast", name=resolved))
 
     def _on_answer_clicked(self) -> None:
         if self.service.answer():
             self._update_call_banner()
             self._start_timer()
-            self.context.notify_toast("Połączenie odebrane")
+            self.context.notify_toast(t("calls.answered_toast"))
 
     def _on_hangup_clicked(self) -> None:
         self._stop_timer()
         self.service.end_call()
         self._update_call_banner()
         self._render_history()
-        self.context.notify_toast("Połączenie zakończone")
+        self.context.notify_toast(t("calls.ended_toast"))
 
     def _start_timer(self) -> None:
         self._stop_timer()
@@ -272,7 +277,7 @@ class CallsModule(SmartModule):
         self._active_call_card.set_visible(True)
         self._call_title_lbl.set_text(call.contact_name)
         if call.status == CallStatus.RINGING:
-            self._call_sub_lbl.set_text(f"Połączenie przychodzące · {call.phone_number}")
+            self._call_sub_lbl.set_text(t("calls.status_incoming", number=call.phone_number))
             if self._answer_btn is not None:
                 self._answer_btn.set_visible(True)
         else:
@@ -280,7 +285,9 @@ class CallsModule(SmartModule):
 
             secs = max(0, int((datetime.now() - call.started_at).total_seconds()))
             mins, rem = divmod(secs, 60)
-            self._call_sub_lbl.set_text(f"Połączenie aktywne · {mins:02d}:{rem:02d} · {call.phone_number}")
+            self._call_sub_lbl.set_text(
+                t("calls.status_active", duration=f"{mins:02d}:{rem:02d}", number=call.phone_number)
+            )
             if self._answer_btn is not None:
                 self._answer_btn.set_visible(False)
 
@@ -292,7 +299,7 @@ class CallsModule(SmartModule):
 
         if not self.service.history:
             empty = Gtk.Label(
-                label="Brak połączeń w tej sesji. Wybierz numer na klawiaturze lub kliknij „Symuluj połączenie”.",
+                label=t("calls.empty_history"),
                 xalign=0,
                 wrap=True,
             )
@@ -308,7 +315,7 @@ class CallsModule(SmartModule):
             meta.set_hexpand(True)
             name_lbl = Gtk.Label(label=rec.contact_name, xalign=0)
             name_lbl.add_css_class("heading")
-            kind = "Przychodzące" if rec.is_incoming else "Wychodzące"
+            kind = t("calls.kind_incoming") if rec.is_incoming else t("calls.kind_outgoing")
             sub_lbl = Gtk.Label(label=f"{kind} · {rec.phone_number} · {rec.started_at.strftime('%H:%M')}", xalign=0)
             sub_lbl.add_css_class("smart-muted")
             meta.append(name_lbl)
@@ -317,7 +324,7 @@ class CallsModule(SmartModule):
 
             redial_btn = Gtk.Button(icon_name="call-start-symbolic")
             redial_btn.add_css_class("flat")
-            redial_btn.set_tooltip_text("Oddzwoń")
+            redial_btn.set_tooltip_text(t("calls.redial_tooltip"))
             redial_btn.connect(
                 "clicked",
                 lambda _b, num=rec.phone_number, nm=rec.contact_name: self._start_outgoing_call(num, nm),

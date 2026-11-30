@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk, Pango
 
+from smartlinux.core.i18n import t
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
 from smartlinux.modules.emoji.service import EmojiService
@@ -30,6 +31,9 @@ class EmojiModule(SmartModule):
         self._search_entry: Optional[Gtk.SearchEntry] = None
         self._active_category: str = "Wszystkie"
 
+    def get_title(self) -> str:
+        return t("nav.emoji")
+
     def expand_shortcodes(self, text: str) -> str:
         """Convenience proxy so messaging modules can expand :shortcodes: before sending."""
         return self.service.expand_shortcodes(text)
@@ -37,7 +41,7 @@ class EmojiModule(SmartModule):
     def create_picker_button(self, on_selected: Callable[[str], None]) -> Gtk.MenuButton:
         """Builds a reusable GTK4 MenuButton with a rich searchable emoji picker popover."""
         menu_btn = Gtk.MenuButton(icon_name="smartlinux-emoji-symbolic")
-        menu_btn.set_tooltip_text("Wybierz emoji")
+        menu_btn.set_tooltip_text(t("emoji.picker_tooltip"))
         menu_btn.add_css_class("flat")
         menu_btn.add_css_class("smart-composer-icon-btn")
 
@@ -52,11 +56,11 @@ class EmojiModule(SmartModule):
         root.set_margin_start(12)
         root.set_margin_end(12)
 
-        hdr = Gtk.Label(label="Wybierz emoji", xalign=0)
+        hdr = Gtk.Label(label=t("emoji.picker_title"), xalign=0)
         hdr.add_css_class("heading")
         root.append(hdr)
 
-        search = Gtk.SearchEntry(placeholder_text="Szukaj emoji lub :kod:...")
+        search = Gtk.SearchEntry(placeholder_text=t("emoji.picker_search"))
         root.append(search)
 
         # Scrollable category tabs
@@ -92,7 +96,7 @@ class EmojiModule(SmartModule):
                 entries = self.service.search(query, "" if active_cat == "Ostatnie" else active_cat)
 
             if not entries:
-                empty_lbl = Gtk.Label(label="Brak pasujących emoji")
+                empty_lbl = Gtk.Label(label=t("emoji.no_matches"))
                 empty_lbl.add_css_class("smart-muted")
                 empty_lbl.set_margin_top(24)
                 flow.append(empty_lbl)
@@ -116,7 +120,13 @@ class EmojiModule(SmartModule):
             populate()
 
         for cat in ["Ostatnie", "Wszystkie", *self.service.categories()]:
-            cbtn = Gtk.Button(label=cat)
+            if cat == "Ostatnie":
+                cat_label = t("emoji.cat_recent")
+            elif cat == "Wszystkie":
+                cat_label = t("emoji.cat_all")
+            else:
+                cat_label = cat
+            cbtn = Gtk.Button(label=cat_label)
             cbtn.add_css_class("flat")
             cbtn.add_css_class("smart-emoji-cat-btn")
             cbtn.connect("clicked", lambda _b, c=cat: select_category(c))
@@ -153,10 +163,10 @@ class EmojiModule(SmartModule):
         root.set_margin_end(24)
 
         header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        title = Gtk.Label(label="Moduł Emoji", xalign=0)
+        title = Gtk.Label(label=t("emoji.browser_title"), xalign=0)
         title.add_css_class("title-2")
         subtitle = Gtk.Label(
-            label="Kliknij dowolne emoji, aby skopiować je do schowka. W SMS i MMS działają też skróty np. :penguin: lub :heart:.",
+            label=t("emoji.browser_subtitle"),
             xalign=0,
             wrap=True,
         )
@@ -165,7 +175,7 @@ class EmojiModule(SmartModule):
         header.append(subtitle)
         root.append(header)
 
-        search = Gtk.SearchEntry(placeholder_text="Szukaj emoji po nazwie lub skrócie (np. serce, linux, :rocket:)...")
+        search = Gtk.SearchEntry(placeholder_text=t("emoji.browser_search"))
         search.connect("search-changed", lambda _e: self._refresh_browser())
         self._search_entry = search
         root.append(search)
@@ -173,7 +183,7 @@ class EmojiModule(SmartModule):
         # Category filter chips
         cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         for cat in ["Wszystkie", *self.service.categories()]:
-            btn = Gtk.Button(label=cat)
+            btn = Gtk.Button(label=t("emoji.cat_all") if cat == "Wszystkie" else cat)
             btn.add_css_class("smart-nav-btn")
             btn.connect("clicked", self._on_category_selected, cat)
             cat_box.append(btn)
@@ -229,4 +239,4 @@ class EmojiModule(SmartModule):
         display = Gdk.Display.get_default()
         if display is not None:
             display.get_clipboard().set(symbol)
-        self.context.notify_toast(f"Skopiowano {symbol} ({name})")
+        self.context.notify_toast(t("emoji.copied_toast", symbol=symbol, name=name))

@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
+from smartlinux.core.i18n import t
 from smartlinux.core.icons import create_message_bubble_glyph_image
 from smartlinux.core.models import Contact
 from smartlinux.core.module_base import SmartModule
@@ -30,6 +31,9 @@ class ContactsModule(SmartModule):
         self._list_box: Optional[Gtk.ListBox] = None
         self._search_entry: Optional[Gtk.SearchEntry] = None
 
+    def get_title(self) -> str:
+        return t("nav.contacts")
+
     def build_view(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         root.set_margin_top(20)
@@ -40,21 +44,21 @@ class ContactsModule(SmartModule):
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         title_box.set_hexpand(True)
-        title = Gtk.Label(label="Kontakty", xalign=0)
+        title = Gtk.Label(label=t("contacts.header"), xalign=0)
         title.add_css_class("title-2")
-        subtitle = Gtk.Label(label="Wybierz kontakt i numer, aby wysłać wiadomość lub zadzwonić", xalign=0)
+        subtitle = Gtk.Label(label=t("contacts.subtitle"), xalign=0)
         subtitle.add_css_class("smart-muted")
         title_box.append(title)
         title_box.append(subtitle)
         top_row.append(title_box)
 
         refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
-        refresh_btn.set_tooltip_text("Odśwież kontakty")
+        refresh_btn.set_tooltip_text(t("contacts.refresh_tooltip"))
         refresh_btn.connect("clicked", lambda _b: self._reload_and_render())
         top_row.append(refresh_btn)
         root.append(top_row)
 
-        search = Gtk.SearchEntry(placeholder_text="Szukaj po imieniu, nazwisku lub numerze telefonu...")
+        search = Gtk.SearchEntry(placeholder_text=t("contacts.search_placeholder"))
         search.connect("search-changed", lambda _e: self._render_contacts())
         self._search_entry = search
         root.append(search)
@@ -135,7 +139,7 @@ class ContactsModule(SmartModule):
         msg_btn = Gtk.Button()
         msg_btn.set_child(create_message_bubble_glyph_image(22))
         msg_btn.add_css_class("smart-msg-circle-btn")
-        msg_btn.set_tooltip_text("Wyślij wiadomość")
+        msg_btn.set_tooltip_text(t("contacts.message_tooltip"))
         msg_btn.connect(
             "clicked",
             lambda _b: self._dispatch_message(contact.name, selected_number["value"]),
@@ -144,7 +148,7 @@ class ContactsModule(SmartModule):
 
         call_btn = Gtk.Button(icon_name="call-start-symbolic")
         call_btn.add_css_class("smart-call-circle-btn")
-        call_btn.set_tooltip_text("Zadzwoń")
+        call_btn.set_tooltip_text(t("contacts.call_tooltip"))
         call_btn.connect(
             "clicked",
             lambda _b: self._dispatch_call(contact.name, selected_number["value"]),

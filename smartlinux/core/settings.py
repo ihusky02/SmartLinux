@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 
+from smartlinux.core.i18n import DEFAULT_LANGUAGE, get_language_manager
+
+
 @dataclass(frozen=True)
 class ThemeDefinition:
     """Metadata describing a selectable SmartLinux color theme."""
@@ -61,15 +64,20 @@ VALID_COLOR_SCHEMES = frozenset(("light", "dark", "system"))
 
 @dataclass
 class AppSettings:
-    """User-configurable appearance preferences persisted across restarts."""
+    """User-configurable appearance and language preferences persisted across restarts."""
 
     theme: str = "peach"
     color_scheme: str = "light"  # "light" | "dark" | "system"
+    language: str = DEFAULT_LANGUAGE  # "pl" | "en" | "ru"
 
     def normalized(self) -> AppSettings:
         theme = self.theme if self.theme in VALID_THEME_IDS else "peach"
         scheme = self.color_scheme if self.color_scheme in VALID_COLOR_SCHEMES else "light"
-        return AppSettings(theme=theme, color_scheme=scheme)
+        valid_langs = set(get_language_manager().available_codes())
+        lang = self.language.strip().lower()
+        if valid_langs and lang not in valid_langs:
+            lang = DEFAULT_LANGUAGE if DEFAULT_LANGUAGE in valid_langs else next(iter(valid_langs))
+        return AppSettings(theme=theme, color_scheme=scheme, language=lang)
 
 
 def default_settings_path() -> Path:
@@ -90,10 +98,11 @@ class SettingsStore:
                     return AppSettings(
                         theme=str(raw.get("theme", "peach")),
                         color_scheme=str(raw.get("color_scheme", "light")),
+                        language=str(raw.get("language", DEFAULT_LANGUAGE)),
                     ).normalized()
         except Exception:
             pass
-        return AppSettings()
+        return AppSettings().normalized()
 
     def save(self, settings: AppSettings) -> Path:
         clean = settings.normalized()

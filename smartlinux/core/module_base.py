@@ -24,6 +24,10 @@ class SmartModule(ABC):
     def on_initialize(self) -> None:
         """Called once after all modules are registered, before the main window renders."""
 
+    def get_title(self) -> str:
+        """Returns the localized display title for navigation bars and sidebars."""
+        return self.title
+
     def create_icon_widget(self, size: int = 18) -> Any:
         """Returns a GTK4 widget representing this module's icon in navigation and sidebar."""
         import gi

@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, Gtk, Pango
 
+from smartlinux.core.i18n import t
 from smartlinux.core.models import MmsAttachment
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
@@ -36,6 +37,9 @@ class MmsModule(SmartModule):
         self._attachments_box: Optional[Gtk.Box] = None
         self._history_box: Optional[Gtk.Box] = None
 
+    def get_title(self) -> str:
+        return t("nav.mms")
+
     def on_initialize(self) -> None:
         self.context.events.subscribe("mms.compose_to", self._on_compose_to)
 
@@ -43,7 +47,7 @@ class MmsModule(SmartModule):
         if self._recipient_entry is not None:
             self._recipient_entry.set_text(phone_number)
         if self._subject_entry is not None and contact_name:
-            self._subject_entry.set_placeholder_text(f"Temat MMS dla {contact_name} (opcjonalnie)...")
+            self._subject_entry.set_placeholder_text(t("mms.subject_for", name=contact_name))
         if self._body_entry is not None:
             self._body_entry.grab_focus()
 
@@ -61,31 +65,27 @@ class MmsModule(SmartModule):
         composer.add_css_class("smart-card")
         composer.set_size_request(420, -1)
 
-        c_title = Gtk.Label(label="Nowa wiadomość MMS", xalign=0)
+        c_title = Gtk.Label(label=t("mms.new_title"), xalign=0)
         c_title.add_css_class("title-3")
-        c_sub = Gtk.Label(
-            label="Wysyłaj zdjęcia, pliki audio/wideo i tekst (przez mostek nuntium w Ubuntu Touch)",
-            xalign=0,
-            wrap=True,
-        )
+        c_sub = Gtk.Label(label=t("mms.new_subtitle"), xalign=0, wrap=True)
         c_sub.add_css_class("smart-muted")
         composer.append(c_title)
         composer.append(c_sub)
 
         rec_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._recipient_entry = Gtk.Entry(placeholder_text="Odbiorca (np. +48 601 234 567)...")
+        self._recipient_entry = Gtk.Entry(placeholder_text=t("mms.recipient_placeholder"))
         self._recipient_entry.set_hexpand(True)
-        pick_contact_btn = Gtk.Button(label="Kontakty")
+        pick_contact_btn = Gtk.Button(label=t("mms.contacts_btn"))
         pick_contact_btn.connect("clicked", lambda _b: self.context.navigate_to("contacts"))
         rec_row.append(self._recipient_entry)
         rec_row.append(pick_contact_btn)
         composer.append(rec_row)
 
-        self._subject_entry = Gtk.Entry(placeholder_text="Temat MMS (opcjonalnie)...")
+        self._subject_entry = Gtk.Entry(placeholder_text=t("mms.subject_placeholder"))
         composer.append(self._subject_entry)
 
         body_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._body_entry = Gtk.Entry(placeholder_text="Treść wiadomości MMS...")
+        self._body_entry = Gtk.Entry(placeholder_text=t("mms.body_placeholder"))
         self._body_entry.set_hexpand(True)
         body_row.append(self._body_entry)
 
@@ -96,10 +96,10 @@ class MmsModule(SmartModule):
 
         # Attachments section
         att_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        att_lbl = Gtk.Label(label="Załączniki", xalign=0)
+        att_lbl = Gtk.Label(label=t("mms.attachments"), xalign=0)
         att_lbl.add_css_class("heading")
         att_lbl.set_hexpand(True)
-        add_att_btn = Gtk.Button(label="Dodaj plik / zdjęcie")
+        add_att_btn = Gtk.Button(label=t("mms.add_file_btn"))
         add_att_btn.connect("clicked", self._on_add_attachment_clicked)
         att_hdr.append(att_lbl)
         att_hdr.append(add_att_btn)
@@ -112,7 +112,7 @@ class MmsModule(SmartModule):
         att_scroll.set_child(self._attachments_box)
         composer.append(att_scroll)
 
-        send_btn = Gtk.Button(label="Wyślij MMS")
+        send_btn = Gtk.Button(label=t("mms.send_btn"))
         send_btn.add_css_class("suggested-action")
         send_btn.connect("clicked", lambda _b: self._on_send_mms())
         composer.append(send_btn)
@@ -124,7 +124,7 @@ class MmsModule(SmartModule):
         history_col.set_hexpand(True)
         history_col.set_vexpand(True)
 
-        h_title = Gtk.Label(label="Historia wiadomości MMS", xalign=0)
+        h_title = Gtk.Label(label=t("mms.history_title"), xalign=0)
         h_title.add_css_class("title-3")
         history_col.append(h_title)
 
@@ -151,7 +151,7 @@ class MmsModule(SmartModule):
         self._body_entry.grab_focus()
 
     def _on_add_attachment_clicked(self, _btn: Gtk.Button) -> None:
-        dialog = Gtk.FileDialog(title="Wybierz załącznik MMS")
+        dialog = Gtk.FileDialog(title=t("mms.file_dialog_title"))
         parent = self.context.get_window()
         dialog.open(parent, None, self._on_file_selected)
 
@@ -166,10 +166,10 @@ class MmsModule(SmartModule):
             attachment = self.service.create_attachment_from_path(path)
             self._pending_attachments.append(attachment)
             self._render_attachments()
-            self.context.notify_toast(f"Dodano załącznik: {attachment.file_name}")
+            self.context.notify_toast(t("sms.attachment_added", name=attachment.file_name))
         except Exception as exc:
             if "Dismissed" not in str(exc):
-                self.context.notify_toast(f"Błąd załącznika: {exc}")
+                self.context.notify_toast(t("mms.attachment_error", error=exc))
 
     def _render_attachments(self) -> None:
         if self._attachments_box is None:
@@ -178,7 +178,7 @@ class MmsModule(SmartModule):
             self._attachments_box.remove(child)
 
         if not self._pending_attachments:
-            empty = Gtk.Label(label="Brak załączników. Kliknij „Dodaj plik / zdjęcie”.", xalign=0)
+            empty = Gtk.Label(label=t("mms.no_attachments"), xalign=0)
             empty.add_css_class("smart-muted")
             self._attachments_box.append(empty)
             return
@@ -209,7 +209,7 @@ class MmsModule(SmartModule):
 
             rm_btn = Gtk.Button(icon_name="edit-clear-symbolic")
             rm_btn.add_css_class("flat")
-            rm_btn.set_tooltip_text("Usuń załącznik")
+            rm_btn.set_tooltip_text(t("sms.remove_attachment_tooltip"))
             rm_btn.connect("clicked", self._make_remove_handler(idx))
             row.append(rm_btn)
 
@@ -240,7 +240,7 @@ class MmsModule(SmartModule):
             self._pending_attachments.clear()
             self._render_attachments()
             self._render_history()
-            self.context.notify_toast(f"Wysłano MMS do {', '.join(recipients)}")
+            self.context.notify_toast(t("mms.sent_toast", recipients=", ".join(recipients)))
         except ValueError as err:
             self.context.notify_toast(str(err))
 
@@ -255,7 +255,7 @@ class MmsModule(SmartModule):
             card.add_css_class("smart-card")
 
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            rec = Gtk.Label(label=f"Do: {', '.join(mms.recipients)}", xalign=0)
+            rec = Gtk.Label(label=t("mms.to_label", recipients=", ".join(mms.recipients)), xalign=0)
             rec.add_css_class("heading")
             rec.set_hexpand(True)
             ts = Gtk.Label(label=mms.timestamp.strftime("%H:%M"), xalign=1)
@@ -265,7 +265,7 @@ class MmsModule(SmartModule):
             card.append(top)
 
             if mms.subject:
-                subj = Gtk.Label(label=f"Temat: {mms.subject}", xalign=0, wrap=True)
+                subj = Gtk.Label(label=t("mms.subject_label", subject=mms.subject), xalign=0, wrap=True)
                 subj.add_css_class("smart-muted")
                 card.append(subj)
 

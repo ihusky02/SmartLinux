@@ -1,6 +1,7 @@
-"""GTK4 / Libadwaita Settings section embedded in the SmartLinux main window.
+"""GTK4 / Libadwaita Settings section embedded in the Smart-Linux main window.
 
 Includes:
+- Interface Language dropdown (separate language packs: Polish, Russian, English)
 - Appearance: Light / Dark / System mode switch + live color theme picker
 - Security & Pairing (`skeyx`): key deletion, full wipe, OS-reinstall rotation policy
 - About / Version: application version, ID, stack, and license details
@@ -8,7 +9,7 @@ Includes:
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import gi
 
@@ -17,6 +18,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from smartlinux import __version__
+from smartlinux.core.i18n import LanguagePack, list_language_packs, t
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
 from smartlinux.core.settings import (
@@ -29,7 +31,7 @@ from smartlinux.modules.pairing.module import PairingModule
 
 
 class SettingsModule(SmartModule):
-    """Main-window Settings section managing themes, dark/light mode, `skeyx` keys, and app version info."""
+    """Main-window Settings section managing language packs, themes, `skeyx` keys, and version info."""
 
     module_id = "settings"
     title = "Ustawienia"
@@ -43,12 +45,17 @@ class SettingsModule(SmartModule):
         self._settings: AppSettings = self._store.load()
         self._syncing_controls = False
 
+        self._language_packs: List[LanguagePack] = []
+        self._lang_dropdown: Optional[Gtk.DropDown] = None
         self._dark_switch: Optional[Gtk.Switch] = None
         self._scheme_buttons: Dict[str, Gtk.Button] = {}
         self._theme_buttons: Dict[str, Gtk.Button] = {}
         self._repair_switch: Optional[Gtk.Switch] = None
         self._keys_summary_lbl: Optional[Gtk.Label] = None
         self._keys_list_box: Optional[Gtk.Box] = None
+
+    def get_title(self) -> str:
+        return t("nav.settings")
 
     @property
     def current_settings(self) -> AppSettings:
@@ -59,6 +66,9 @@ class SettingsModule(SmartModule):
         self.context.events.subscribe("device.unpaired", self._on_pairing_changed)
 
     def build_view(self) -> Gtk.Widget:
+        self._scheme_buttons = {}
+        self._theme_buttons = {}
+
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_hexpand(True)
@@ -76,25 +86,24 @@ class SettingsModule(SmartModule):
 
         # Page Header
         hdr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        title_lbl = Gtk.Label(label="Ustawienia Smart-Linux", xalign=0)
+        title_lbl = Gtk.Label(label=t("settings.title"), xalign=0)
         title_lbl.add_css_class("title-2")
-        sub_lbl = Gtk.Label(
-            label="Dostosuj wygląd i motyw aplikacji, zarządzaj kluczami parowania skeyx oraz sprawdź informacje o wersji.",
-            xalign=0,
-            wrap=True,
-        )
+        sub_lbl = Gtk.Label(label=t("settings.subtitle"), xalign=0, wrap=True)
         sub_lbl.add_css_class("smart-muted")
         hdr_box.append(title_lbl)
         hdr_box.append(sub_lbl)
         content.append(hdr_box)
 
-        # 1. Appearance & Themes Section
+        # 1. Interface Language Section (dropdown with standalone language packs)
+        content.append(self._build_language_section())
+
+        # 2. Appearance & Themes Section
         content.append(self._build_appearance_section())
 
-        # 2. Security & skeyx Pairing Section
+        # 3. Security & skeyx Pairing Section
         content.append(self._build_security_section())
 
-        # 3. About & Application Version Section
+        # 4. About & Application Version Section
         content.append(self._build_about_section())
 
         clamp.set_child(content)
@@ -104,10 +113,67 @@ class SettingsModule(SmartModule):
         self._refresh_keys_list()
         return scroll
 
+    def _build_language_section(self) -> Gtk.Widget:
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+
+        sec_hdr = Gtk.Label(label=t("settings.language_section"), xalign=0)
+        sec_hdr.add_css_class("title-4")
+        section.append(sec_hdr)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        card.add_css_class("smart-card")
+
+        txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        txt.set_hexpand(True)
+        lbl_title = Gtk.Label(label=t("settings.language_row_title"), xalign=0)
+        lbl_title.add_css_class("heading")
+        lbl_sub = Gtk.Label(label=t("settings.language_row_sub"), xalign=0, wrap=True)
+        lbl_sub.add_css_class("smart-muted")
+        txt.append(lbl_title)
+        txt.append(lbl_sub)
+        card.append(txt)
+
+        self._language_packs = list_language_packs()
+        labels = [pack.display_label for pack in self._language_packs]
+        model = Gtk.StringList.new(labels)
+        dropdown = Gtk.DropDown(model=model)
+        dropdown.set_valign(Gtk.Align.CENTER)
+        dropdown.set_size_request(190, -1)
+
+        selected_idx = 0
+        for idx, pack in enumerate(self._language_packs):
+            if pack.code == self._settings.language:
+                selected_idx = idx
+                break
+        dropdown.set_selected(selected_idx)
+        dropdown.connect("notify::selected", self._on_language_selected)
+        self._lang_dropdown = dropdown
+        card.append(dropdown)
+
+        section.append(card)
+        return section
+
+    def _on_language_selected(self, dropdown: Gtk.DropDown, _param: object) -> None:
+        if self._syncing_controls:
+            return
+        idx = int(dropdown.get_selected())
+        if not (0 <= idx < len(self._language_packs)):
+            return
+        chosen = self._language_packs[idx]
+        if chosen.code == self._settings.language:
+            return
+        self._settings = AppSettings(
+            theme=self._settings.theme,
+            color_scheme=self._settings.color_scheme,
+            language=chosen.code,
+        ).normalized()
+        self._store.save(self._settings)
+        self.context.events.publish("language.changed", language=chosen.code)
+
     def _build_appearance_section(self) -> Gtk.Widget:
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-        sec_hdr = Gtk.Label(label="Wygląd i motywy", xalign=0)
+        sec_hdr = Gtk.Label(label=t("settings.appearance_section"), xalign=0)
         sec_hdr.add_css_class("title-4")
         section.append(sec_hdr)
 
@@ -118,13 +184,9 @@ class SettingsModule(SmartModule):
         switch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         switch_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         switch_text.set_hexpand(True)
-        sw_title = Gtk.Label(label="Tryb ciemny", xalign=0)
+        sw_title = Gtk.Label(label=t("settings.dark_mode_title"), xalign=0)
         sw_title.add_css_class("heading")
-        sw_sub = Gtk.Label(
-            label="Przełącz interfejs między trybem jasnym a ciemnym (zapisywane automatycznie)",
-            xalign=0,
-            wrap=True,
-        )
+        sw_sub = Gtk.Label(label=t("settings.dark_mode_sub"), xalign=0, wrap=True)
         sw_sub.add_css_class("smart-muted")
         switch_text.append(sw_title)
         switch_text.append(sw_sub)
@@ -139,12 +201,12 @@ class SettingsModule(SmartModule):
         # Quick Light / Dark / System selector pills
         scheme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         scheme_row.set_homogeneous(True)
-        for scheme_id, label in (
-            ("light", "☀  Tryb jasny"),
-            ("dark", "☾  Tryb ciemny"),
-            ("system", "⚙  Systemowy"),
+        for scheme_id, key in (
+            ("light", "settings.scheme_light"),
+            ("dark", "settings.scheme_dark"),
+            ("system", "settings.scheme_system"),
         ):
-            btn = Gtk.Button(label=label)
+            btn = Gtk.Button(label=t(key))
             btn.add_css_class("smart-scheme-btn")
             btn.connect("clicked", lambda _b, sid=scheme_id: self._select_color_scheme(sid))
             self._scheme_buttons[scheme_id] = btn
@@ -153,7 +215,7 @@ class SettingsModule(SmartModule):
         section.append(mode_card)
 
         # Color Theme Cards Grid
-        themes_hdr = Gtk.Label(label="Motyw kolorystyczny", xalign=0)
+        themes_hdr = Gtk.Label(label=t("settings.color_theme_heading"), xalign=0)
         themes_hdr.add_css_class("heading")
         section.append(themes_hdr)
 
@@ -181,7 +243,6 @@ class SettingsModule(SmartModule):
         box.set_margin_start(4)
         box.set_margin_end(4)
 
-        # Color preview swatches (accent + surface)
         swatch_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         swatch_wrap.set_valign(Gtk.Align.CENTER)
 
@@ -199,9 +260,9 @@ class SettingsModule(SmartModule):
 
         txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         txt.set_hexpand(True)
-        name_lbl = Gtk.Label(label=theme.name, xalign=0)
+        name_lbl = Gtk.Label(label=t(f"theme.{theme.theme_id}.name"), xalign=0)
         name_lbl.add_css_class("heading")
-        desc_lbl = Gtk.Label(label=theme.description, xalign=0, wrap=True)
+        desc_lbl = Gtk.Label(label=t(f"theme.{theme.theme_id}.desc"), xalign=0, wrap=True)
         desc_lbl.add_css_class("smart-muted")
         txt.append(name_lbl)
         txt.append(desc_lbl)
@@ -214,7 +275,7 @@ class SettingsModule(SmartModule):
     def _build_security_section(self) -> Gtk.Widget:
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-        sec_hdr = Gtk.Label(label="Bezpieczeństwo i klucze parowania (skeyx)", xalign=0)
+        sec_hdr = Gtk.Label(label=t("settings.security_section"), xalign=0)
         sec_hdr.add_css_class("title-4")
         section.append(sec_hdr)
 
@@ -225,13 +286,9 @@ class SettingsModule(SmartModule):
         repair_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         repair_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         repair_txt.set_hexpand(True)
-        r_title = Gtk.Label(label="Zezwalaj na ponowne parowanie (rotacja klucza)", xalign=0)
+        r_title = Gtk.Label(label=t("settings.repair_title"), xalign=0)
         r_title.add_css_class("heading")
-        r_sub = Gtk.Label(
-            label="Umożliwia ponowne sparowanie po świeżej reinstalacji systemu Ubuntu lub Ubuntu Touch",
-            xalign=0,
-            wrap=True,
-        )
+        r_sub = Gtk.Label(label=t("settings.repair_sub"), xalign=0, wrap=True)
         r_sub.add_css_class("smart-muted")
         repair_txt.append(r_title)
         repair_txt.append(r_sub)
@@ -245,9 +302,8 @@ class SettingsModule(SmartModule):
         repair_row.append(self._repair_switch)
         card.append(repair_row)
 
-        # Folder path + summary
         skeyx_dir_text = str(pairing_mod.desktop_store.skeyx_dir) if pairing_mod is not None else "~/.config/smartlinux/skeyx"
-        path_lbl = Gtk.Label(label=f"Folder skeyx: {skeyx_dir_text}", xalign=0, wrap=True, selectable=True)
+        path_lbl = Gtk.Label(label=t("settings.skeyx_folder", path=skeyx_dir_text), xalign=0, wrap=True, selectable=True)
         path_lbl.add_css_class("smart-muted")
         card.append(path_lbl)
 
@@ -260,15 +316,11 @@ class SettingsModule(SmartModule):
 
         # Reset all keys button row
         reset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        reset_lbl = Gtk.Label(
-            label="Usunięcie kluczy bezpiecznie czyści folder skeyx i natychmiast generuje nowy kod QR.",
-            xalign=0,
-            wrap=True,
-        )
+        reset_lbl = Gtk.Label(label=t("settings.reset_hint"), xalign=0, wrap=True)
         reset_lbl.add_css_class("smart-muted")
         reset_lbl.set_hexpand(True)
 
-        wipe_btn = Gtk.Button(label="Usuń wszystkie klucze i sparuj ponownie")
+        wipe_btn = Gtk.Button(label=t("settings.wipe_all_btn"))
         wipe_btn.add_css_class("destructive-action")
         wipe_btn.set_valign(Gtk.Align.CENTER)
         wipe_btn.connect("clicked", lambda _b: self._confirm_wipe_all())
@@ -282,7 +334,7 @@ class SettingsModule(SmartModule):
     def _build_about_section(self) -> Gtk.Widget:
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-        sec_hdr = Gtk.Label(label="O aplikacji", xalign=0)
+        sec_hdr = Gtk.Label(label=t("settings.about_section"), xalign=0)
         sec_hdr.add_css_class("title-4")
         section.append(sec_hdr)
 
@@ -298,7 +350,7 @@ class SettingsModule(SmartModule):
         title_col.set_hexpand(True)
         app_title = Gtk.Label(label="Smart-Linux", xalign=0)
         app_title.add_css_class("title-3")
-        app_sub = Gtk.Label(label="Mostek desktopowy Ubuntu ↔ Ubuntu Touch (Lomiri / oFono / nuntium)", xalign=0, wrap=True)
+        app_sub = Gtk.Label(label=t("settings.about_tagline"), xalign=0, wrap=True)
         app_sub.add_css_class("smart-muted")
         title_col.append(app_title)
         title_col.append(app_sub)
@@ -313,10 +365,10 @@ class SettingsModule(SmartModule):
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         details.add_css_class("smart-subtle-card")
         for label_text in (
-            f"Wersja aplikacji: Smart-Linux v{__version__}",
-            "Identyfikator aplikacji: io.github.ihusky02.smartlinux",
-            "Środowisko: Python 3 · GTK4 · Libadwaita",
-            "Licencja: GPL-3.0-only",
+            t("settings.about_version", version=__version__),
+            t("settings.about_app_id"),
+            t("settings.about_env"),
+            t("settings.about_license"),
         ):
             row_lbl = Gtk.Label(label=label_text, xalign=0, selectable=True)
             row_lbl.add_css_class("smart-muted")
@@ -340,13 +392,21 @@ class SettingsModule(SmartModule):
         return False
 
     def _select_color_scheme(self, scheme: str) -> None:
-        self._settings = AppSettings(theme=self._settings.theme, color_scheme=scheme).normalized()
+        self._settings = AppSettings(
+            theme=self._settings.theme,
+            color_scheme=scheme,
+            language=self._settings.language,
+        ).normalized()
         self._store.save(self._settings)
         self._sync_appearance_controls()
         self.context.events.publish("appearance.changed", settings=self._settings)
 
     def _select_theme(self, theme_id: str) -> None:
-        self._settings = AppSettings(theme=theme_id, color_scheme=self._settings.color_scheme).normalized()
+        self._settings = AppSettings(
+            theme=theme_id,
+            color_scheme=self._settings.color_scheme,
+            language=self._settings.language,
+        ).normalized()
         self._store.save(self._settings)
         self._sync_appearance_controls()
         self.context.events.publish("appearance.changed", settings=self._settings)
@@ -399,17 +459,13 @@ class SettingsModule(SmartModule):
         records = pairing_mod.desktop_store.list_records()
         corrupted = pairing_mod.desktop_store.list_corrupted_files()
 
-        parts = [f"Aktywne klucze: {len(records)}"]
+        parts = [t("settings.active_keys_count", count=len(records))]
         if corrupted:
-            parts.append(f"Nieczytelne pliki skeyx (np. po zmianie systemu): {len(corrupted)}")
+            parts.append(t("settings.corrupted_keys_count", count=len(corrupted)))
         self._keys_summary_lbl.set_label(" · ".join(parts))
 
         if not records:
-            empty = Gtk.Label(
-                label="Brak zapisanych kluczy. Przejdź do zakładki Parowanie, aby zeskanować kod QR.",
-                xalign=0,
-                wrap=True,
-            )
+            empty = Gtk.Label(label=t("settings.no_keys"), xalign=0, wrap=True)
             empty.add_css_class("smart-muted")
             self._keys_list_box.append(empty)
             return
@@ -423,7 +479,7 @@ class SettingsModule(SmartModule):
             title = Gtk.Label(label=f"{rec.device_name} (Gen #{rec.key_generation})", xalign=0)
             title.add_css_class("heading")
             sub = Gtk.Label(
-                label=f"Pair ID: {rec.pair_id} · MAC Telefon: {rec.mac_phone}",
+                label=t("settings.key_row_sub", pair_id=rec.pair_id, mac=rec.mac_phone),
                 xalign=0,
                 wrap=True,
             )
@@ -432,7 +488,7 @@ class SettingsModule(SmartModule):
             info.append(sub)
             row.append(info)
 
-            del_btn = Gtk.Button(label="Usuń klucz i sparuj ponownie")
+            del_btn = Gtk.Button(label=t("settings.delete_and_repair_btn"))
             del_btn.set_valign(Gtk.Align.CENTER)
             del_btn.add_css_class("destructive-action")
             del_btn.connect("clicked", lambda _b, pid=rec.pair_id, name=rec.device_name: self._confirm_delete_one(pid, name))
@@ -445,15 +501,11 @@ class SettingsModule(SmartModule):
             return
         dialog = Adw.MessageDialog(
             transient_for=self.context.get_window(),
-            heading=f"Usunąć klucz dla „{device_name}”?",
-            body=(
-                "Klucz w folderze skeyx zostanie bezpiecznie usunięty (a jeśli telefon jest online, "
-                "otrzyma powiadomienie o rozparowaniu). Następnie aplikacja automatycznie wygeneruje "
-                "nowy kod QR do ponownego sparowania."
-            ),
+            heading=t("settings.confirm_delete_heading", name=device_name),
+            body=t("settings.confirm_delete_body"),
         )
-        dialog.add_response("cancel", "Anuluj")
-        dialog.add_response("delete", "Usuń i sparuj ponownie")
+        dialog.add_response("cancel", t("settings.confirm_cancel"))
+        dialog.add_response("delete", t("settings.confirm_delete_action"))
         dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
@@ -471,14 +523,11 @@ class SettingsModule(SmartModule):
             return
         dialog = Adw.MessageDialog(
             transient_for=self.context.get_window(),
-            heading="Wyczyścić wszystkie klucze skeyx?",
-            body=(
-                "Wszystkie zapisane oraz nieczytelne pliki kluczy z katalogu skeyx zostaną bezpiecznie "
-                "usunięte, a aplikacja uruchomi nowe parowanie kodem QR."
-            ),
+            heading=t("settings.confirm_wipe_heading"),
+            body=t("settings.confirm_wipe_body"),
         )
-        dialog.add_response("cancel", "Anuluj")
-        dialog.add_response("wipe", "Wyczyść i sparuj ponownie")
+        dialog.add_response("cancel", t("settings.confirm_cancel"))
+        dialog.add_response("wipe", t("settings.confirm_wipe_action"))
         dialog.set_response_appearance("wipe", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
