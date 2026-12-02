@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import secrets
 import time
 import urllib.error
@@ -11,6 +13,7 @@ import urllib.request
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from smartlinux.core.desktop_notify import detect_local_bluetooth_hfp
@@ -115,6 +118,10 @@ class UbuntuTouchBridge(ABC):
     @abstractmethod
     def set_bluetooth_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
         """Requests routing voice call audio via Bluetooth HFP to/from the PC."""
+
+    def download_attachment(self, download_url: str, file_name: str = "") -> Optional[str]:
+        """Downloads a remote MMS attachment to local cache and returns the file path."""
+        return None
 
     def close(self) -> None:
         """Optional cleanup hook called during application shutdown."""
@@ -517,28 +524,127 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
             pass
         return self._fallback.list_contacts()
 
+    @staticmethod
+    def _parse_timestamp(raw_ts: Any) -> datetime:
+        if isinstance(raw_ts, str) and raw_ts.strip():
+            try:
+                dt = datetime.fromisoformat(raw_ts.strip().replace("Z", "+00:00"))
+                if dt.tzinfo is not None:
+                    return dt.astimezone().replace(tzinfo=None)
+                return dt
+            except ValueError:
+                pass
+        return datetime.now()
+
+    @staticmethod
+    def _extract_http_error(exc: Exception) -> str:
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = exc.reason or f"HTTP {exc.code}"
+            try:
+                raw = exc.read().decode("utf-8", errors="replace").strip()
+                if raw:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict) and parsed.get("error"):
+                        detail = str(parsed["error"])
+                    else:
+                        detail = raw
+            except Exception:
+                pass
+            return f"HTTP {exc.code}: {detail}"
+        return str(exc)
+
+    @staticmethod
+    def _attachment_cache_path(download_url: str, file_name: str) -> Path:
+        cache_dir = Path.home() / ".cache" / "smartlinux" / "attachments"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(download_url.encode("utf-8")).hexdigest()[:16]
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(file_name or "attachment.bin").name)
+        return cache_dir / f"{digest}_{safe_name}"
+
+    def download_attachment(self, download_url: str, file_name: str = "") -> Optional[str]:
+        if not self.base_url or not download_url:
+            return None
+        path = download_url if download_url.startswith("/") else f"/{download_url}"
+        dest = self._attachment_cache_path(path, file_name)
+        if dest.is_file() and dest.stat().st_size > 0:
+            return str(dest)
+        headers: Dict[str, str] = {}
+        if self._pair_record is not None:
+            ts = str(int(time.time()))
+            nonce = secrets.token_hex(12)
+            sig = sign_api_request(self._pair_record.auth_key, "GET", path, ts, nonce, b"")
+            headers["X-SmartLinux-Pair-Id"] = self._pair_record.pair_id
+            headers["X-SmartLinux-Timestamp"] = ts
+            headers["X-SmartLinux-Nonce"] = nonce
+            headers["X-SmartLinux-Signature"] = sig
+        req = urllib.request.Request(f"{self.base_url}{path}", headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=15.0) as resp:
+                data = resp.read()
+            tmp = dest.with_suffix(dest.suffix + ".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(dest)
+            return str(dest)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return None
+
     def list_sms_threads(self) -> List[SmsThread]:
         try:
-            raw = self._request_json("/api/v1/sms/threads")
+            raw = self._request_json("/api/v1/sms/threads", timeout=6.0)
             items = raw.get("threads", raw) if isinstance(raw, dict) else raw
             if isinstance(items, list):
                 threads: List[SmsThread] = []
                 for t_item in items:
-                    msgs = [
-                        SmsMessage(
-                            id=str(m.get("id", "")),
-                            phone_number=str(m.get("phone_number", t_item.get("phone_number", ""))),
-                            body=str(m.get("body", m.get("text", ""))),
-                            is_outgoing=bool(m.get("is_outgoing", False)),
-                            timestamp=datetime.now(),
+                    tid = str(t_item.get("thread_id", ""))
+                    t_phone = str(t_item.get("phone_number", ""))
+                    participants = [str(p) for p in (t_item.get("participants") or []) if str(p).strip()]
+                    participant_names = [str(p) for p in (t_item.get("participant_names") or []) if str(p).strip()]
+                    is_group = bool(t_item.get("is_group", False)) or len(participants) > 1
+                    msgs: List[SmsMessage] = []
+                    for m in t_item.get("messages", []):
+                        atts: List[MmsAttachment] = []
+                        for att in m.get("attachments") or []:
+                            if not isinstance(att, dict):
+                                continue
+                            dl_url = str(att.get("download_url", ""))
+                            fname = str(att.get("file_name", "attachment"))
+                            cached_path = ""
+                            if dl_url:
+                                cp = self._attachment_cache_path(dl_url, fname)
+                                if cp.is_file() and cp.stat().st_size > 0:
+                                    cached_path = str(cp)
+                            atts.append(
+                                MmsAttachment(
+                                    file_path=cached_path,
+                                    file_name=fname,
+                                    mime_type=str(att.get("mime_type", "application/octet-stream")),
+                                    size_bytes=int(att.get("size_bytes", 0) or 0),
+                                    attachment_id=str(att.get("id", att.get("attachment_id", ""))),
+                                    download_url=dl_url,
+                                )
+                            )
+                        msgs.append(
+                            SmsMessage(
+                                id=str(m.get("id", "")),
+                                phone_number=str(m.get("phone_number", t_phone)),
+                                body=str(m.get("body", m.get("text", ""))),
+                                is_outgoing=bool(m.get("is_outgoing", False)),
+                                timestamp=self._parse_timestamp(m.get("timestamp")),
+                                attachments=atts,
+                                sender_id=str(m.get("sender_id", "")),
+                                sender_name=str(m.get("sender_name", "")),
+                                subject=str(m.get("subject", "")),
+                            )
                         )
-                        for m in t_item.get("messages", [])
-                    ]
                     threads.append(
                         SmsThread(
-                            phone_number=str(t_item.get("phone_number", "")),
-                            contact_name=str(t_item.get("contact_name", t_item.get("phone_number", ""))),
+                            phone_number=t_phone,
+                            contact_name=str(t_item.get("contact_name", t_phone)),
                             messages=msgs,
+                            thread_id=tid,
+                            is_group=is_group,
+                            participants=participants,
+                            participant_names=participant_names,
                         )
                     )
                 return threads
@@ -547,11 +653,25 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
         return self._fallback.list_sms_threads()
 
     def send_sms(self, phone_number: str, text: str) -> SmsMessage:
+        if not self.has_live_peer:
+            return self._fallback.send_sms(phone_number, text)
         try:
-            self._request_json("/api/v1/sms/send", {"to": phone_number, "text": text})
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-            pass
-        return self._fallback.send_sms(phone_number, text)
+            raw = self._request_json(
+                "/api/v1/sms/send",
+                {"to": phone_number, "text": text},
+                timeout=15.0,
+            )
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            raise RuntimeError(self._extract_http_error(exc)) from exc
+
+        data = raw if isinstance(raw, dict) else {}
+        return SmsMessage(
+            id=str(data.get("id") or f"sms_{uuid.uuid4().hex[:8]}"),
+            phone_number=str(data.get("phone_number") or phone_number),
+            body=str(data.get("body") or text),
+            is_outgoing=bool(data.get("is_outgoing", True)),
+            timestamp=self._parse_timestamp(data.get("timestamp")),
+        )
 
     def delete_sms(self, message_id: str) -> bool:
         encoded = urllib.parse.quote(message_id, safe="")
@@ -611,6 +731,8 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
         body: str,
         attachments: List[MmsAttachment],
     ) -> MmsMessage:
+        if not self.has_live_peer:
+            return self._fallback.send_mms(recipients, subject, body, attachments)
         try:
             self._request_json(
                 "/api/v1/mms/send",
@@ -620,16 +742,19 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
                     "body": body,
                     "attachments": [a.file_name for a in attachments],
                 },
+                timeout=20.0,
             )
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-            pass
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            raise RuntimeError(self._extract_http_error(exc)) from exc
         return self._fallback.send_mms(recipients, subject, body, attachments)
 
     def start_call(self, phone_number: str, contact_name: str = "") -> CallRecord:
+        if not self.has_live_peer:
+            return self._fallback.start_call(phone_number, contact_name)
         try:
-            self._request_json("/api/v1/calls/dial", {"number": phone_number})
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-            pass
+            self._request_json("/api/v1/calls/dial", {"number": phone_number}, timeout=10.0)
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            raise RuntimeError(self._extract_http_error(exc)) from exc
         return self._fallback.start_call(phone_number, contact_name)
 
     def answer_call(self) -> bool:

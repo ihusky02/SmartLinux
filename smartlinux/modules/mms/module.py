@@ -241,7 +241,7 @@ class MmsModule(SmartModule):
             self._render_attachments()
             self._render_history()
             self.context.notify_toast(t("mms.sent_toast", recipients=", ".join(recipients)))
-        except ValueError as err:
+        except (ValueError, RuntimeError) as err:
             self.context.notify_toast(str(err))
 
     def _render_history(self) -> None:

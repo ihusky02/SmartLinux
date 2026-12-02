@@ -25,15 +25,38 @@ class SmsService:
             if q in t.contact_name.lower()
             or q in t.phone_number.lower()
             or q in t.last_message_preview.lower()
+            or any(q in p.lower() for p in t.participants)
+            or any(q in pn.lower() for pn in t.participant_names)
         ]
 
     def find_thread(self, phone_number: str) -> Optional[SmsThread]:
         clean = "".join(ch for ch in phone_number if ch.isdigit())[-9:]
         for thread in self._bridge.list_sms_threads():
+            if thread.is_group:
+                continue
             thread_clean = "".join(ch for ch in thread.phone_number if ch.isdigit())[-9:]
             if (clean and thread_clean == clean) or thread.phone_number == phone_number:
                 return thread
         return None
+
+    def find_thread_by_key(self, thread_id: str = "", phone_number: str = "") -> Optional[SmsThread]:
+        threads = self._bridge.list_sms_threads()
+        if thread_id:
+            for thread in threads:
+                if thread.thread_id and thread.thread_id == thread_id:
+                    return thread
+        if phone_number:
+            clean = "".join(ch for ch in phone_number if ch.isdigit())[-9:]
+            for thread in threads:
+                if thread.is_group:
+                    continue
+                thread_clean = "".join(ch for ch in thread.phone_number if ch.isdigit())[-9:]
+                if (clean and thread_clean == clean) or thread.phone_number == phone_number:
+                    return thread
+        return None
+
+    def download_attachment(self, download_url: str, file_name: str = "") -> Optional[str]:
+        return self._bridge.download_attachment(download_url, file_name)
 
     def send_message(self, phone_number: str, text: str) -> SmsMessage:
         return self._bridge.send_sms(phone_number, text)

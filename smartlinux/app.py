@@ -75,6 +75,10 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         if settings_mod is not None:
             set_language(settings_mod.current_settings.language)
 
+        if isinstance(self._bridge, HttpUbuntuTouchBridge):
+            self._bridge._on_push_event = self.handle_push_event
+        self._sync_bridge_with_paired_record()
+
         self._build_layout()
         self._events.subscribe("device.paired", self._on_device_paired)
         self._events.subscribe("device.unpaired", self._on_device_unpaired)
@@ -84,7 +88,6 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
         if settings_mod is not None:
             self.apply_appearance(settings_mod.current_settings)
-        self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
 
         # Open SMS module by default

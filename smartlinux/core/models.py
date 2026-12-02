@@ -65,15 +65,22 @@ class SmsMessage:
     is_outgoing: bool
     timestamp: datetime = field(default_factory=datetime.now)
     attachments: List[MmsAttachment] = field(default_factory=list)
+    sender_id: str = ""
+    sender_name: str = ""
+    subject: str = ""
 
 
 @dataclass
 class SmsThread:
-    """Summarizes a messaging conversation thread."""
+    """Summarizes a messaging conversation thread (1-to-1 or group MMS)."""
 
     phone_number: str
     contact_name: str
     messages: List[SmsMessage] = field(default_factory=list)
+    thread_id: str = ""
+    is_group: bool = False
+    participants: List[str] = field(default_factory=list)
+    participant_names: List[str] = field(default_factory=list)
 
     @property
     def last_message_preview(self) -> str:
@@ -82,11 +89,20 @@ class SmsThread:
         last = self.messages[-1]
         if last.attachments:
             if last.body:
-                return f"📎 {last.body}"
-            if len(last.attachments) == 1:
-                return f"📎 {last.attachments[0].file_name}"
-            return f"📎 {len(last.attachments)} załączniki"
-        return last.body
+                base = f"📎 {last.body}"
+            elif len(last.attachments) == 1:
+                base = f"📎 {last.attachments[0].file_name}"
+            else:
+                base = f"📎 {len(last.attachments)} załączniki"
+        elif last.body:
+            base = last.body
+        elif last.subject:
+            base = last.subject
+        else:
+            base = "[MMS]"
+        if self.is_group and not last.is_outgoing and last.sender_name:
+            return f"{last.sender_name}: {base}"
+        return base
 
 
 @dataclass
@@ -97,6 +113,8 @@ class MmsAttachment:
     file_name: str
     mime_type: str
     size_bytes: int = 0
+    attachment_id: str = ""
+    download_url: str = ""
 
 
 @dataclass

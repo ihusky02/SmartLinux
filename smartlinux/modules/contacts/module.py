@@ -34,6 +34,13 @@ class ContactsModule(SmartModule):
     def get_title(self) -> str:
         return t("nav.contacts")
 
+    def on_initialize(self) -> None:
+        self.context.events.subscribe("device.paired", lambda **_p: self._reload_and_render())
+        self.context.events.subscribe("device.unpaired", lambda **_p: self._reload_and_render())
+
+    def on_activated(self) -> None:
+        self._reload_and_render()
+
     def build_view(self) -> Gtk.Widget:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         root.set_margin_top(20)

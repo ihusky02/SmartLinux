@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mimetypes
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -17,6 +18,7 @@ from smartlinux.core.icons import create_message_bubble_circle_image
 from smartlinux.core.models import MmsAttachment, SmsThread
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
+from smartlinux.modules.contacts.module import ContactsModule
 from smartlinux.modules.emoji.module import EmojiModule
 from smartlinux.modules.mms.module import MmsModule
 from smartlinux.modules.mms.service import MmsService
@@ -42,10 +44,16 @@ class SmsModule(SmartModule):
     def __init__(self, context: AppContext) -> None:
         super().__init__(context)
         self.service = SmsService(context.bridge)
+        self._active_thread_id: str = ""
         self._active_number: str = ""
         self._active_name: str = ""
+        self._active_is_group: bool = False
+        self._active_participants: List[str] = []
+        self._active_participant_names: List[str] = []
         self._pending_attachments: List[MmsAttachment] = []
+        self._downloading_urls: set[str] = set()
         self._loading_draft: bool = False
+        self._draft_timer_id: Optional[int] = None
 
         self._threads_list: Optional[Gtk.ListBox] = None
         self._search_entry: Optional[Gtk.SearchEntry] = None
@@ -53,6 +61,7 @@ class SmsModule(SmartModule):
         self._messages_scroll: Optional[Gtk.ScrolledWindow] = None
         self._header_name: Optional[Gtk.Label] = None
         self._header_number: Optional[Gtk.Label] = None
+        self._call_shortcut_btn: Optional[Gtk.Button] = None
         self._input_entry: Optional[Gtk.Entry] = None
         self._attachments_strip: Optional[Gtk.Box] = None
         self._attachments_flow: Optional[Gtk.Box] = None
@@ -67,14 +76,87 @@ class SmsModule(SmartModule):
     def on_initialize(self) -> None:
         self.context.events.subscribe("sms.open_recipient", self._on_open_recipient)
         self.context.events.subscribe("sms.updated", self._on_sms_updated)
+        self.context.events.subscribe("device.paired", self._on_device_changed)
+        self.context.events.subscribe("device.unpaired", self._on_device_changed)
+
+    def on_activated(self) -> None:
+        self._refresh_threads()
+        self._render_active_chat()
+
+    def _select_thread(self, thread: SmsThread) -> None:
+        self._active_thread_id = thread.thread_id
+        self._active_number = thread.phone_number
+        self._active_name = self._resolve_thread_title(thread)
+        self._active_is_group = thread.is_group
+        self._active_participants = list(thread.participants)
+        self._active_participant_names = list(thread.participant_names)
+
+    def _clear_active_thread(self) -> None:
+        self._active_thread_id = ""
+        self._active_number = ""
+        self._active_name = ""
+        self._active_is_group = False
+        self._active_participants = []
+        self._active_participant_names = []
+
+    def _resolve_contact_label(self, phone_or_name: str, fallback: str = "") -> str:
+        raw = (phone_or_name or "").strip()
+        if not raw:
+            return fallback
+        if fallback and fallback.strip() and fallback.strip() != raw:
+            return fallback.strip()
+        contacts_mod = self.context.registry.get_typed(ContactsModule)
+        if contacts_mod is not None:
+            resolved = contacts_mod.service.resolve_name(raw)
+            if resolved and resolved != raw:
+                return resolved
+        return fallback or raw
+
+    def _resolve_thread_title(self, thread: SmsThread) -> str:
+        if thread.is_group:
+            if thread.contact_name and thread.contact_name != thread.phone_number and not thread.contact_name.startswith("mms:"):
+                return thread.contact_name
+            names = [
+                self._resolve_contact_label(p, thread.participant_names[idx] if idx < len(thread.participant_names) else "")
+                for idx, p in enumerate(thread.participants)
+            ]
+            if names:
+                head = ", ".join(names[:3])
+                extra = len(names) - 3
+                return f"{head} (+{extra})" if extra > 0 else head
+            return thread.contact_name or thread.thread_id or thread.phone_number
+        return self._resolve_contact_label(thread.phone_number, thread.contact_name)
+
+    def _on_device_changed(self, **_payload: object) -> None:
+        threads = self.service.list_threads()
+        if threads:
+            existing = self.service.find_thread_by_key(self._active_thread_id, self._active_number)
+            if existing is None:
+                self._select_thread(threads[0])
+            else:
+                self._select_thread(existing)
+        else:
+            self._clear_active_thread()
+        self._refresh_threads()
+        self._render_active_chat()
 
     def _on_sms_updated(self, **_payload: object) -> None:
         self._refresh_threads()
         self._render_active_chat()
 
     def _on_open_recipient(self, phone_number: str, contact_name: str = "") -> None:
-        self._active_number = phone_number
-        self._active_name = contact_name or phone_number
+        existing = self.service.find_thread(phone_number)
+        if existing is not None:
+            self._select_thread(existing)
+            if contact_name:
+                self._active_name = contact_name
+        else:
+            self._active_thread_id = ""
+            self._active_number = phone_number
+            self._active_name = contact_name or phone_number
+            self._active_is_group = False
+            self._active_participants = [phone_number]
+            self._active_participant_names = [self._active_name]
         self._refresh_threads()
         self._render_active_chat()
         if self._input_entry is not None:
@@ -160,6 +242,7 @@ class SmsModule(SmartModule):
         call_shortcut.add_css_class("smart-call-circle-btn")
         call_shortcut.set_tooltip_text(t("sms.call_tooltip"))
         call_shortcut.connect("clicked", self._on_call_active)
+        self._call_shortcut_btn = call_shortcut
         chat_hdr_inner.append(call_shortcut)
 
         del_thread_btn = Gtk.Button(icon_name="user-trash-symbolic")
@@ -252,9 +335,8 @@ class SmsModule(SmartModule):
 
         self._refresh_threads()
         threads = self.service.list_threads()
-        if threads and not self._active_number:
-            self._active_number = threads[0].phone_number
-            self._active_name = threads[0].contact_name
+        if threads and not self._active_number and not self._active_thread_id:
+            self._select_thread(threads[0])
         self._render_active_chat()
         return root
 
@@ -402,7 +484,11 @@ class SmsModule(SmartModule):
             box.set_margin_start(6)
             box.set_margin_end(6)
 
-            initials = thread.contact_name[0].upper() if thread.contact_name else "#"
+            display_name = self._resolve_thread_title(thread)
+            if thread.is_group:
+                initials = "👥"
+            else:
+                initials = display_name[0].upper() if display_name else "#"
             avatar = Gtk.Label(label=initials)
             avatar.add_css_class("smart-avatar")
             avatar.set_valign(Gtk.Align.CENTER)
@@ -410,10 +496,10 @@ class SmsModule(SmartModule):
 
             text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             text_box.set_hexpand(True)
-            name_lbl = Gtk.Label(label=thread.contact_name, xalign=0)
+            name_lbl = Gtk.Label(label=display_name, xalign=0)
             name_lbl.add_css_class("heading")
             name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            draft = drafts.get(thread.phone_number)
+            draft = drafts.get(thread.thread_id) or drafts.get(thread.phone_number)
             preview_text = (
                 t("sms.draft_preview", text=draft.text)
                 if draft is not None and draft.text.strip()
@@ -434,9 +520,23 @@ class SmsModule(SmartModule):
             return
         thread: Optional[SmsThread] = getattr(row, "thread_ref", None)
         if thread is not None:
-            self._active_number = thread.phone_number
-            self._active_name = thread.contact_name
+            self._select_thread(thread)
             self._render_active_chat()
+
+    def _ensure_remote_attachment_async(self, download_url: str, file_name: str) -> None:
+        if not download_url or download_url in self._downloading_urls:
+            return
+        self._downloading_urls.add(download_url)
+
+        def _worker() -> None:
+            try:
+                saved = self.service.download_attachment(download_url, file_name)
+                if saved:
+                    GLib.idle_add(self._render_active_chat)
+            finally:
+                self._downloading_urls.discard(download_url)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _render_active_chat(self) -> None:
         if self._messages_box is None or self._header_name is None or self._header_number is None:
@@ -444,16 +544,35 @@ class SmsModule(SmartModule):
         while (child := self._messages_box.get_first_child()) is not None:
             self._messages_box.remove(child)
 
-        if not self._active_number:
+        if not self._active_number and not self._active_thread_id:
             self._header_name.set_text(t("sms.select_chat"))
             self._header_number.set_text(t("sms.select_chat_hint"))
+            if self._call_shortcut_btn is not None:
+                self._call_shortcut_btn.set_visible(False)
             return
 
+        thread = self.service.find_thread_by_key(self._active_thread_id, self._active_number)
+        if thread is not None:
+            self._select_thread(thread)
+
         self._header_name.set_text(self._active_name or self._active_number)
-        self._header_number.set_text(self._active_number)
+        if self._active_is_group:
+            names = self._active_participant_names or self._active_participants
+            shown = ", ".join(names[:5])
+            if len(names) > 5:
+                shown = f"{shown} (+{len(names) - 5})"
+            self._header_number.set_text(
+                t("sms.group_subtitle", count=max(len(self._active_participants), len(names)), members=shown)
+            )
+            if self._call_shortcut_btn is not None:
+                self._call_shortcut_btn.set_visible(False)
+        else:
+            self._header_number.set_text(self._active_number)
+            if self._call_shortcut_btn is not None:
+                self._call_shortcut_btn.set_visible(True)
+
         self._load_active_draft()
 
-        thread = self.service.find_thread(self._active_number)
         if thread is None or not thread.messages:
             empty = Gtk.Label(label=t("sms.empty_thread"))
             empty.add_css_class("smart-muted")
@@ -468,9 +587,26 @@ class SmsModule(SmartModule):
             bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             bubble.add_css_class("smart-bubble-out" if msg.is_outgoing else "smart-bubble-in")
 
+            if thread.is_group and not msg.is_outgoing:
+                sender_label = self._resolve_contact_label(msg.sender_id, msg.sender_name)
+                if sender_label:
+                    sender_lbl = Gtk.Label(label=sender_label, xalign=0)
+                    sender_lbl.add_css_class("heading")
+                    sender_lbl.set_max_width_chars(46)
+                    sender_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    bubble.append(sender_lbl)
+
+            if msg.subject:
+                subj_lbl = Gtk.Label(label=t("mms.subject_label", subject=msg.subject), xalign=0, wrap=True)
+                subj_lbl.add_css_class("smart-muted")
+                subj_lbl.set_max_width_chars(46)
+                bubble.append(subj_lbl)
+
             if msg.attachments:
                 for att in msg.attachments:
-                    if att.mime_type.startswith("image/") and Path(att.file_path).is_file():
+                    if not att.file_path and att.download_url:
+                        self._ensure_remote_attachment_async(att.download_url, att.file_name)
+                    if att.mime_type.startswith("image/") and att.file_path and Path(att.file_path).is_file():
                         img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
                         pic = Gtk.Picture.new_for_filename(att.file_path)
                         pic.set_size_request(210, 145)
@@ -499,6 +635,10 @@ class SmsModule(SmartModule):
                 body_lbl.set_max_width_chars(46)
                 body_lbl.set_selectable(True)
                 bubble.append(body_lbl)
+            elif not msg.attachments and not msg.subject:
+                empty_mms = Gtk.Label(label=t("sms.empty_mms_placeholder"), xalign=0, wrap=True)
+                empty_mms.add_css_class("smart-muted")
+                bubble.append(empty_mms)
 
             footer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             time_lbl = Gtk.Label(label=msg.timestamp.strftime("%H:%M"), xalign=1 if msg.is_outgoing else 0)
@@ -518,15 +658,39 @@ class SmsModule(SmartModule):
 
         GLib.idle_add(self._scroll_to_bottom)
 
+    def _cancel_draft_timer(self) -> None:
+        if self._draft_timer_id is not None:
+            GLib.source_remove(self._draft_timer_id)
+            self._draft_timer_id = None
+
+    def _active_draft_key(self) -> str:
+        if self._active_is_group and self._active_thread_id:
+            return self._active_thread_id
+        return self._active_number or self._active_thread_id
+
     def _on_input_changed(self, entry: Gtk.Entry) -> None:
-        if self._loading_draft or not self._active_number:
+        draft_key = self._active_draft_key()
+        if self._loading_draft or not draft_key:
             return
-        self.service.save_draft(self._active_number, entry.get_text())
+        self._cancel_draft_timer()
+        text = entry.get_text()
+
+        def _flush_draft() -> bool:
+            self._draft_timer_id = None
+            threading.Thread(
+                target=self.service.save_draft,
+                args=(draft_key, text),
+                daemon=True,
+            ).start()
+            return False
+
+        self._draft_timer_id = GLib.timeout_add(600, _flush_draft)
 
     def _load_active_draft(self) -> None:
-        if self._input_entry is None or not self._active_number:
+        draft_key = self._active_draft_key()
+        if self._input_entry is None or not draft_key:
             return
-        draft_text = self.service.get_draft_text(self._active_number)
+        draft_text = self.service.get_draft_text(draft_key)
         if self._input_entry.get_text() != draft_text:
             self._loading_draft = True
             try:
@@ -557,9 +721,9 @@ class SmsModule(SmartModule):
 
         def on_response(_dlg: Adw.MessageDialog, response: str) -> None:
             if response == "delete":
-                if self.service.delete_thread(self._active_number):
-                    self._active_number = ""
-                    self._active_name = ""
+                target_key = self._active_thread_id or self._active_number
+                if self.service.delete_thread(target_key):
+                    self._clear_active_thread()
                     self._refresh_threads()
                     self._render_active_chat()
                     self.context.notify_toast(t("sms.thread_deleted_toast"))
@@ -581,7 +745,7 @@ class SmsModule(SmartModule):
         has_attachments = bool(self._pending_attachments)
         if not raw_text and not has_attachments:
             return
-        if not self._active_number:
+        if not self._active_number and not self._active_thread_id:
             self.context.notify_toast(t("sms.select_recipient_first"))
             return
 
@@ -589,26 +753,36 @@ class SmsModule(SmartModule):
         final_text = emoji_module.expand_shortcodes(raw_text) if emoji_module else raw_text
 
         recipient_label = self._active_name or self._active_number
-        if has_attachments:
-            attachments_to_send = list(self._pending_attachments)
-            mms_module = self.context.registry.get_typed(MmsModule)
-            if mms_module is not None:
-                mms_module.service.send_mms([self._active_number], "", final_text, attachments_to_send)
+        self._cancel_draft_timer()
+        is_group_send = self._active_is_group and len(self._active_participants) > 1
+        try:
+            if has_attachments or is_group_send:
+                recipients = list(self._active_participants) if is_group_send else [self._active_number]
+                attachments_to_send = list(self._pending_attachments)
+                mms_module = self.context.registry.get_typed(MmsModule)
+                if mms_module is not None:
+                    mms_module.service.send_mms(recipients, "", final_text, attachments_to_send)
+                else:
+                    self.context.bridge.send_mms(recipients, "", final_text, attachments_to_send)
+                if has_attachments:
+                    self._pending_attachments.clear()
+                    self._render_pending_attachments()
+                    toast_msg = t("sms.sent_with_attachment", recipient=recipient_label)
+                else:
+                    toast_msg = t("sms.sent_group", count=len(recipients))
             else:
-                self.context.bridge.send_mms([self._active_number], "", final_text, attachments_to_send)
-            self._pending_attachments.clear()
-            self._render_pending_attachments()
-            toast_msg = t("sms.sent_with_attachment", recipient=recipient_label)
-        else:
-            self.service.send_message(self._active_number, final_text)
-            toast_msg = t("sms.sent", recipient=recipient_label)
+                self.service.send_message(self._active_number, final_text)
+                toast_msg = t("sms.sent", recipient=recipient_label)
+        except Exception as exc:
+            self.context.notify_toast(t("sms.send_error", error=str(exc)))
+            return
 
         self._loading_draft = True
         try:
             self._input_entry.set_text("")
         finally:
             self._loading_draft = False
-        self.service.delete_draft(self._active_number)
+        self.service.delete_draft(self._active_draft_key())
         self._refresh_threads()
         self._render_active_chat()
         self.context.notify_toast(toast_msg)

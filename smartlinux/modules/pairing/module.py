@@ -97,7 +97,7 @@ class PairingModule(SmartModule):
         # Left column: QR Code Pairing Card
         left_scroll = Gtk.ScrolledWindow()
         left_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        left_scroll.set_size_request(390, -1)
+        left_scroll.set_size_request(430, -1)
 
         left_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         left_card.add_css_class("smart-card")
@@ -117,7 +117,7 @@ class PairingModule(SmartModule):
         qr_wrap.add_css_class("smart-qr-frame")
 
         self._qr_image = Gtk.Image()
-        self._qr_image.set_pixel_size(240)
+        self._qr_image.set_pixel_size(320)
         qr_wrap.append(self._qr_image)
         left_card.append(qr_wrap)
 
@@ -209,7 +209,7 @@ class PairingModule(SmartModule):
     def _render_existing_session(self) -> None:
         if self._session is None:
             return
-        svg_markup = self._session.render_qr_svg(pixel_size=240)
+        svg_markup = self._session.render_qr_svg(pixel_size=320)
         texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg_markup.encode("utf-8")))
         if self._qr_image is not None:
             self._qr_image.set_from_paintable(texture)

@@ -332,7 +332,11 @@ class CallsModule(SmartModule):
 
     def _start_outgoing_call(self, phone_number: str, contact_name: str) -> None:
         resolved = contact_name or self._resolve_contact_name(phone_number)
-        self.service.dial(phone_number, resolved)
+        try:
+            self.service.dial(phone_number, resolved)
+        except Exception as exc:
+            self.context.notify_toast(str(exc))
+            return
         self._update_call_banner()
         self._start_timer()
         self._render_history()

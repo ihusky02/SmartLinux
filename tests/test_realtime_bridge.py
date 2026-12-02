@@ -231,6 +231,158 @@ class RealtimeBridgeTests(unittest.TestCase):
         finally:
             client.stop()
 
+    def test_http_bridge_send_sms_surfaces_server_errors_and_parses_success(self) -> None:
+        auth_key = b"\xAA" * 32
+
+        class _SmsStubHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                payload = json.loads(raw_body.decode("utf-8"))
+                if payload.get("to") == "BAD":
+                    err = json.dumps({"error": "oFono SendMessage error: InvalidFormat"}).encode("utf-8")
+                    self.send_response(502)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err)))
+                    self.end_headers()
+                    self.wfile.write(err)
+                    return
+
+                ok = json.dumps(
+                    {
+                        "id": "sms-real-1",
+                        "phone_number": "+48601234567",
+                        "body": payload.get("text", ""),
+                        "is_outgoing": True,
+                        "timestamp": "2026-12-02T11:20:00+00:00",
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(ok)))
+                self.end_headers()
+                self.wfile.write(ok)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), _SmsStubHandler)
+        port = int(httpd.server_address[1])
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            rec = self._make_pair_record(port)
+            bridge = HttpUbuntuTouchBridge()
+            bridge.configure_pair(rec, start_websocket=False)
+
+            sent = bridge.send_sms("+48 601 234 567", "Cześć z PC!")
+            self.assertEqual(sent.id, "sms-real-1")
+            self.assertEqual(sent.phone_number, "+48601234567")
+            self.assertEqual(sent.body, "Cześć z PC!")
+
+            with self.assertRaises(RuntimeError) as ctx:
+                bridge.send_sms("BAD", "Fail")
+            self.assertIn("InvalidFormat", str(ctx.exception))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_http_bridge_parses_group_threads_and_downloads_attachments(self) -> None:
+        auth_key = b"\xAA" * 32
+        png_bytes = b"\x89PNG\r\n\x1a\nTESTDATA"
+
+        class _GroupStubHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                ts = self.headers.get("X-SmartLinux-Timestamp", "")
+                nonce = self.headers.get("X-SmartLinux-Nonce", "")
+                sig = self.headers.get("X-SmartLinux-Signature", "")
+                if not verify_api_request(auth_key, "GET", self.path, ts, nonce, b"", sig):
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+
+                if self.path == "/api/v1/sms/threads":
+                    body = json.dumps(
+                        {
+                            "threads": [
+                                {
+                                    "thread_id": "mms:grp99",
+                                    "phone_number": "+48515001755",
+                                    "contact_name": "Jan, Anna",
+                                    "is_group": True,
+                                    "participants": ["+48515001755", "+48601234567"],
+                                    "participant_names": ["Jan", "Anna"],
+                                    "messages": [
+                                        {
+                                            "id": "ev-grp-1",
+                                            "phone_number": "+48515001755",
+                                            "sender_id": "+48515001755",
+                                            "sender_name": "Jan",
+                                            "body": "Wiadomość grupowa!",
+                                            "is_outgoing": False,
+                                            "timestamp": "2026-12-02T11:05:00Z",
+                                            "attachments": [
+                                                {
+                                                    "id": "utatt_1",
+                                                    "file_name": "pic.png",
+                                                    "mime_type": "image/png",
+                                                    "size_bytes": len(png_bytes),
+                                                    "download_url": "/api/v1/sms/attachments/utatt_1",
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/api/v1/sms/attachments/utatt_1":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png_bytes)))
+                    self.end_headers()
+                    self.wfile.write(png_bytes)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), _GroupStubHandler)
+        port = int(httpd.server_address[1])
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            rec = self._make_pair_record(port)
+            bridge = HttpUbuntuTouchBridge()
+            bridge.configure_pair(rec, start_websocket=False)
+
+            threads = bridge.list_sms_threads()
+            self.assertEqual(len(threads), 1)
+            grp = threads[0]
+            self.assertTrue(grp.is_group)
+            self.assertEqual(grp.thread_id, "mms:grp99")
+            self.assertEqual(grp.participant_names, ["Jan", "Anna"])
+            self.assertEqual(grp.messages[0].sender_name, "Jan")
+            self.assertEqual(grp.messages[0].body, "Wiadomość grupowa!")
+            self.assertEqual(len(grp.messages[0].attachments), 1)
+            self.assertIn("Jan:", grp.last_message_preview)
+
+            saved = bridge.download_attachment("/api/v1/sms/attachments/utatt_1", "pic.png")
+            self.assertIsNotNone(saved)
+            assert saved is not None
+            with open(saved, "rb") as fh:
+                self.assertEqual(fh.read(), png_bytes)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -155,8 +155,8 @@ class ActivePairingSession:
     def remaining_seconds(self) -> int:
         return max(0, int(self.payload.expires_at - time.time()))
 
-    def render_qr_svg(self, pixel_size: int = 250) -> str:
-        return render_qr_svg(self.payload.to_compact_json(), ecc="M", border=4, pixel_size=pixel_size)
+    def render_qr_svg(self, pixel_size: int = 320, ecc: str = "L") -> str:
+        return render_qr_svg(self.payload.to_compact_json(), ecc=ecc, border=4, pixel_size=pixel_size)
 
 
 class PairingProtocolError(RuntimeError):

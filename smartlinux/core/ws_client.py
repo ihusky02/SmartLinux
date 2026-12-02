@@ -183,10 +183,10 @@ class SmartLinuxWebSocketClient:
         request_bytes = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii")
         sock.sendall(request_bytes)
 
-        # Read HTTP 101 Switching Protocols response header
+        # Read HTTP 101 Switching Protocols response header without consuming WebSocket frame bytes
         resp_buf = bytearray()
-        while b"\r\n\r\n" not in resp_buf:
-            chunk = sock.recv(1024)
+        while not resp_buf.endswith(b"\r\n\r\n"):
+            chunk = sock.recv(1)
             if not chunk:
                 sock.close()
                 raise ConnectionError("WebSocket handshake closed before HTTP headers completed.")
