@@ -35,6 +35,11 @@ class CallsModule(SmartModule):
         self._call_title_lbl: Optional[Gtk.Label] = None
         self._call_sub_lbl: Optional[Gtk.Label] = None
         self._answer_btn: Optional[Gtk.Button] = None
+        self._reject_btn: Optional[Gtk.Button] = None
+        self._hangup_btn: Optional[Gtk.Button] = None
+        self._hfp_status_lbl: Optional[Gtk.Label] = None
+        self._hfp_switch: Optional[Gtk.Switch] = None
+        self._syncing_hfp: bool = False
         self._history_box: Optional[Gtk.Box] = None
 
     def get_title(self) -> str:
@@ -43,6 +48,33 @@ class CallsModule(SmartModule):
     def on_initialize(self) -> None:
         self.context.events.subscribe("calls.dial_number", self._on_dial_event)
         self.context.events.subscribe("calls.incoming", self._on_incoming_event)
+        self.context.events.subscribe("calls.state_changed", self._on_call_state_changed)
+        self.context.events.subscribe("bluetooth.hfp_changed", self._on_hfp_changed)
+
+    def _on_call_state_changed(self, state: str = "", **_payload: object) -> None:
+        if state in ("ended", "disconnected"):
+            self._stop_timer()
+            self.service.active_call = None
+            self._withdraw_incoming_desktop_notif()
+        self._update_call_banner()
+        self._render_history()
+
+    def _on_hfp_changed(self, **_payload: object) -> None:
+        self._refresh_hfp_card()
+
+    def _notify_incoming_desktop(self, contact_name: str, phone_number: str) -> None:
+        from smartlinux.modules.notifications.module import NotificationsModule
+
+        notif_mod = self.context.registry.get_typed(NotificationsModule)
+        if notif_mod is not None:
+            notif_mod.sink.show_incoming_call(contact_name, phone_number)
+
+    def _withdraw_incoming_desktop_notif(self) -> None:
+        from smartlinux.modules.notifications.module import NotificationsModule
+
+        notif_mod = self.context.registry.get_typed(NotificationsModule)
+        if notif_mod is not None:
+            notif_mod.sink.withdraw_incoming_call()
 
     def on_shutdown(self) -> None:
         self._stop_timer()
@@ -57,6 +89,7 @@ class CallsModule(SmartModule):
         self.service.receive_incoming(phone_number, resolved)
         self._update_call_banner()
         self._render_history()
+        self._notify_incoming_desktop(resolved, phone_number)
         self.context.notify_toast(t("calls.incoming_toast", name=resolved))
 
     def build_view(self) -> Gtk.Widget:
@@ -110,14 +143,47 @@ class CallsModule(SmartModule):
         self._answer_btn = answer_btn
         btn_row.append(answer_btn)
 
-        hangup_btn = Gtk.Button(label=t("calls.hangup"))
+        reject_btn = Gtk.Button(label=t("calls.reject"))
+        reject_btn.add_css_class("smart-hangup-btn")
+        reject_btn.connect("clicked", lambda _b: self._on_reject_clicked())
+        self._reject_btn = reject_btn
+        btn_row.append(reject_btn)
+
+        hangup_btn = Gtk.Button(label=t("calls.hangup_active"))
         hangup_btn.add_css_class("smart-hangup-btn")
         hangup_btn.connect("clicked", lambda _b: self._on_hangup_clicked())
+        self._hangup_btn = hangup_btn
         btn_row.append(hangup_btn)
         call_card.append(btn_row)
 
         self._active_call_card = call_card
         left_col.append(call_card)
+
+        # Bluetooth HFP Audio Routing Card (voice via PC microphone & speakers)
+        hfp_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hfp_card.add_css_class("smart-subtle-card")
+
+        hfp_icon = Gtk.Image.new_from_icon_name("audio-headset-symbolic")
+        hfp_icon.set_pixel_size(24)
+        hfp_icon.set_valign(Gtk.Align.CENTER)
+        hfp_card.append(hfp_icon)
+
+        hfp_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        hfp_text.set_hexpand(True)
+        hfp_title = Gtk.Label(label=t("calls.hfp_title"), xalign=0)
+        hfp_title.add_css_class("heading")
+        self._hfp_status_lbl = Gtk.Label(label="", xalign=0, wrap=True)
+        self._hfp_status_lbl.add_css_class("smart-muted")
+        hfp_text.append(hfp_title)
+        hfp_text.append(self._hfp_status_lbl)
+        hfp_card.append(hfp_text)
+
+        self._hfp_switch = Gtk.Switch()
+        self._hfp_switch.set_valign(Gtk.Align.CENTER)
+        self._hfp_switch.set_tooltip_text(t("calls.hfp_toggle_tooltip"))
+        self._hfp_switch.connect("state-set", self._on_hfp_switch_toggled)
+        hfp_card.append(self._hfp_switch)
+        left_col.append(hfp_card)
 
         hist_title = Gtk.Label(label=t("calls.recent_calls"), xalign=0)
         hist_title.add_css_class("heading")
@@ -197,8 +263,43 @@ class CallsModule(SmartModule):
         root.append(dialer_card)
 
         self._update_call_banner()
+        self._refresh_hfp_card()
         self._render_history()
         return root
+
+    def on_activated(self) -> None:
+        self._refresh_hfp_card()
+
+    def _refresh_hfp_card(self) -> None:
+        status = self.service.get_hfp_status()
+        if self._hfp_status_lbl is not None:
+            if not status.available:
+                self._hfp_status_lbl.set_label(t("calls.hfp_unavailable"))
+            elif status.audio_routed:
+                self._hfp_status_lbl.set_label(
+                    t("calls.hfp_routed", device=status.device_name or "Bluetooth HFP")
+                )
+            elif status.connected:
+                self._hfp_status_lbl.set_label(
+                    t("calls.hfp_connected", device=status.device_name or "Bluetooth HFP")
+                )
+            else:
+                self._hfp_status_lbl.set_label(t("calls.hfp_ready"))
+        if self._hfp_switch is not None:
+            self._syncing_hfp = True
+            try:
+                self._hfp_switch.set_sensitive(status.available)
+                self._hfp_switch.set_active(status.audio_routed)
+            finally:
+                self._syncing_hfp = False
+
+    def _on_hfp_switch_toggled(self, _sw: Gtk.Switch, active: bool) -> bool:
+        if self._syncing_hfp:
+            return False
+        self.service.set_hfp_audio(active)
+        self._refresh_hfp_card()
+        self.context.notify_toast(t("calls.hfp_enabled_toast") if active else t("calls.hfp_disabled_toast"))
+        return False
 
     def _make_digit_handler(self, digit: str):
         def _append(_btn: Gtk.Button) -> None:
@@ -239,12 +340,22 @@ class CallsModule(SmartModule):
 
     def _on_answer_clicked(self) -> None:
         if self.service.answer():
+            self._withdraw_incoming_desktop_notif()
             self._update_call_banner()
             self._start_timer()
             self.context.notify_toast(t("calls.answered_toast"))
 
+    def _on_reject_clicked(self) -> None:
+        self._stop_timer()
+        self._withdraw_incoming_desktop_notif()
+        self.service.reject()
+        self._update_call_banner()
+        self._render_history()
+        self.context.notify_toast(t("calls.rejected_toast"))
+
     def _on_hangup_clicked(self) -> None:
         self._stop_timer()
+        self._withdraw_incoming_desktop_notif()
         self.service.end_call()
         self._update_call_banner()
         self._render_history()
@@ -280,6 +391,10 @@ class CallsModule(SmartModule):
             self._call_sub_lbl.set_text(t("calls.status_incoming", number=call.phone_number))
             if self._answer_btn is not None:
                 self._answer_btn.set_visible(True)
+            if self._reject_btn is not None:
+                self._reject_btn.set_visible(True)
+            if self._hangup_btn is not None:
+                self._hangup_btn.set_visible(False)
         else:
             from datetime import datetime
 
@@ -290,6 +405,10 @@ class CallsModule(SmartModule):
             )
             if self._answer_btn is not None:
                 self._answer_btn.set_visible(False)
+            if self._reject_btn is not None:
+                self._reject_btn.set_visible(False)
+            if self._hangup_btn is not None:
+                self._hangup_btn.set_visible(True)
 
     def _render_history(self) -> None:
         if self._history_box is None:

@@ -9,17 +9,19 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from smartlinux.core.bridge import MockUbuntuTouchBridge, UbuntuTouchBridge
+from smartlinux.core.bridge import HttpUbuntuTouchBridge, MockUbuntuTouchBridge, UbuntuTouchBridge
 from smartlinux.core.i18n import set_language, t
 from smartlinux.core.icons import register_app_icons
+from smartlinux.core.models import PhoneNotification
 from smartlinux.core.registry import AppContext, EventBus, ModuleRegistry
 from smartlinux.core.settings import AVAILABLE_THEMES, AppSettings
 from smartlinux.modules.calls.module import CallsModule
 from smartlinux.modules.contacts.module import ContactsModule
 from smartlinux.modules.emoji.module import EmojiModule
 from smartlinux.modules.mms.module import MmsModule
+from smartlinux.modules.notifications.module import NotificationsModule
 from smartlinux.modules.pairing.module import PairingModule
 from smartlinux.modules.settings.module import SettingsModule
 from smartlinux.modules.sms.module import SmsModule
@@ -55,7 +57,16 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         )
 
         # Register all independent feature modules
-        for module_cls in (SmsModule, MmsModule, CallsModule, ContactsModule, EmojiModule, PairingModule, SettingsModule):
+        for module_cls in (
+            SmsModule,
+            MmsModule,
+            CallsModule,
+            ContactsModule,
+            NotificationsModule,
+            EmojiModule,
+            PairingModule,
+            SettingsModule,
+        ):
             self._registry.register(module_cls(self._context))
 
         self._registry.initialize_all()
@@ -73,6 +84,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
         if settings_mod is not None:
             self.apply_appearance(settings_mod.current_settings)
+        self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
 
         # Open SMS module by default
@@ -287,10 +299,51 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         self._toast_overlay.add_toast(Adw.Toast.new(message))
 
     def _on_device_paired(self, **_payload: object) -> None:
+        self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
 
     def _on_device_unpaired(self, **_payload: object) -> None:
+        self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
+
+    def _sync_bridge_with_paired_record(self) -> None:
+        if not isinstance(self._bridge, HttpUbuntuTouchBridge):
+            return
+        pairing_mod = self._registry.get_typed(PairingModule)
+        paired = pairing_mod.get_latest_paired_record() if pairing_mod is not None else None
+        self._bridge.configure_pair(paired, start_websocket=True)
+
+    def handle_push_event(self, event_type: str, payload: dict) -> None:
+        """Dispatches real-time WebSocket events from Ubuntu Touch onto the GTK main thread."""
+        GLib.idle_add(self._dispatch_push_event_ui, event_type, payload)
+
+    def _dispatch_push_event_ui(self, event_type: str, payload: dict) -> bool:
+        if event_type == "call.incoming":
+            self._events.publish(
+                "calls.incoming",
+                phone_number=str(payload.get("phone_number", "")),
+                contact_name=str(payload.get("contact_name", "")),
+            )
+        elif event_type == "call.state_changed":
+            self._events.publish("calls.state_changed", state=str(payload.get("state", "")))
+        elif event_type in ("sms.received", "sms.sent", "sms.deleted", "thread.deleted", "sms.draft_updated", "mms.received"):
+            self._events.publish("sms.updated", event_type=event_type, payload=payload)
+        elif event_type == "notification.posted":
+            notif = PhoneNotification(
+                id=str(payload.get("id", "ut-notif")),
+                app_id=str(payload.get("app_id", "ubuntu-touch")),
+                app_name=str(payload.get("app_name", "Ubuntu Touch")),
+                title=str(payload.get("title", "")),
+                body=str(payload.get("body", "")),
+            )
+            self._events.publish("notification.posted", notification=notif)
+        elif event_type == "notification.dismissed":
+            self._events.publish("notification.dismissed", notif_id=str(payload.get("id", "")))
+        elif event_type == "bluetooth.hfp_changed":
+            self._events.publish("bluetooth.hfp_changed", payload=payload)
+        elif event_type == "device.status_updated":
+            self._refresh_sidebar_device()
+        return False
 
     def _refresh_sidebar_device(self) -> None:
         pairing_mod = self._registry.get_typed(PairingModule)
@@ -308,6 +361,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
             self._dev_os_lbl.set_label(f"{device.model}\n{device.os_version} · {device.ip_address}")
 
     def shutdown_modules(self) -> None:
+        self._bridge.close()
         self._registry.shutdown_all()
 
 
@@ -344,8 +398,9 @@ class SmartLinuxApp(Adw.Application):
 
     def do_activate(self) -> None:
         if self._window is None:
-            bridge = MockUbuntuTouchBridge()
+            bridge = HttpUbuntuTouchBridge(fallback=MockUbuntuTouchBridge())
             self._window = SmartLinuxWindow(self, bridge)
+            bridge._on_push_event = self._window.handle_push_event
         self._window.present()
 
     def do_shutdown(self) -> None:

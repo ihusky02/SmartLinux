@@ -1,29 +1,38 @@
-"""Transport abstraction between SmartLinux Desktop and the future Ubuntu Touch companion daemon."""
+"""Bidirectional transport abstraction between Smart-Linux Desktop and Smart-Linux Touch (Ubuntu Touch)."""
 
 from __future__ import annotations
 
 import json
+import secrets
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
-from typing import List
+from typing import Any, Callable, Dict, List, Optional
 
+from smartlinux.core.desktop_notify import detect_local_bluetooth_hfp
 from smartlinux.core.models import (
+    BluetoothHfpStatus,
     CallRecord,
     CallStatus,
     Contact,
     DeviceInfo,
     MmsAttachment,
     MmsMessage,
+    PhoneNotification,
+    SmsDraft,
     SmsMessage,
     SmsThread,
 )
+from smartlinux.core.skeyx import PairedKeyRecord, sign_api_request
+from smartlinux.core.ws_client import SmartLinuxWebSocketClient
 
 
 class UbuntuTouchBridge(ABC):
-    """Abstract transport interface for communicating with an Ubuntu Touch phone."""
+    """Abstract bidirectional transport interface for communicating with an Ubuntu Touch phone."""
 
     @abstractmethod
     def get_device_info(self) -> DeviceInfo:
@@ -35,11 +44,31 @@ class UbuntuTouchBridge(ABC):
 
     @abstractmethod
     def list_sms_threads(self) -> List[SmsThread]:
-        """Fetches SMS conversation threads."""
+        """Fetches SMS/MMS conversation threads."""
 
     @abstractmethod
     def send_sms(self, phone_number: str, text: str) -> SmsMessage:
         """Sends an SMS via the Ubuntu Touch oFono bridge."""
+
+    @abstractmethod
+    def delete_sms(self, message_id: str) -> bool:
+        """Deletes a single SMS/MMS message on the phone and local cache."""
+
+    @abstractmethod
+    def delete_thread(self, phone_number: str) -> bool:
+        """Deletes an entire conversation thread on the phone and local cache."""
+
+    @abstractmethod
+    def list_drafts(self) -> Dict[str, SmsDraft]:
+        """Returns saved editable SMS drafts keyed by phone number."""
+
+    @abstractmethod
+    def save_draft(self, phone_number: str, text: str) -> SmsDraft:
+        """Creates or updates an editable SMS draft for a thread."""
+
+    @abstractmethod
+    def delete_draft(self, phone_number: str) -> bool:
+        """Removes a saved SMS draft for a thread."""
 
     @abstractmethod
     def list_mms_messages(self) -> List[MmsMessage]:
@@ -64,8 +93,31 @@ class UbuntuTouchBridge(ABC):
         """Answers a currently ringing incoming call."""
 
     @abstractmethod
+    def reject_call(self) -> bool:
+        """Rejects a currently ringing incoming call."""
+
+    @abstractmethod
     def end_call(self) -> bool:
-        """Hangs up or rejects the active call."""
+        """Hangs up the active call."""
+
+    @abstractmethod
+    def list_notifications(self) -> List[PhoneNotification]:
+        """Returns active notifications pushed from Ubuntu Touch apps."""
+
+    @abstractmethod
+    def dismiss_notification(self, notif_id: str) -> bool:
+        """Dismisses a notification on Ubuntu Touch and locally."""
+
+    @abstractmethod
+    def get_bluetooth_hfp_status(self) -> BluetoothHfpStatus:
+        """Returns current Bluetooth Hands-Free Profile (HFP) voice routing status."""
+
+    @abstractmethod
+    def set_bluetooth_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
+        """Requests routing voice call audio via Bluetooth HFP to/from the PC."""
+
+    def close(self) -> None:
+        """Optional cleanup hook called during application shutdown."""
 
 
 class MockUbuntuTouchBridge(UbuntuTouchBridge):
@@ -110,6 +162,8 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
             ),
         ]
 
+        self._drafts: Dict[str, SmsDraft] = {}
+
         self._mms_messages: List[MmsMessage] = [
             MmsMessage(
                 id="mms1",
@@ -121,6 +175,34 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
                 timestamp=now - timedelta(hours=1),
             )
         ]
+
+        self._notifications: List[PhoneNotification] = [
+            PhoneNotification(
+                id="notif-demo-1",
+                app_id="messaging-app",
+                app_name="Ubuntu Touch · Wiadomości",
+                title="Anna Kowalska",
+                body="Cześć! Testujesz już Smart-Linux?",
+                timestamp=now - timedelta(minutes=12),
+            ),
+            PhoneNotification(
+                id="notif-demo-2",
+                app_id="teleports.ubports",
+                app_name="TELEports",
+                title="Grupa Ubuntu Touch PL",
+                body="Nowa aktualizacja Lomiri 24.04 jest już dostępna!",
+                timestamp=now - timedelta(minutes=4),
+            ),
+        ]
+
+        local_hfp = detect_local_bluetooth_hfp()
+        self._hfp_status = BluetoothHfpStatus(
+            available=True,
+            connected=local_hfp.connected,
+            audio_routed=local_hfp.audio_routed,
+            device_name=local_hfp.device_name or "Fairphone 4 · Bluetooth HFP",
+            device_mac=local_hfp.device_mac or "D4:6E:0E:24:04:AA",
+        )
 
     def get_device_info(self) -> DeviceInfo:
         return self._device_info
@@ -149,7 +231,38 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
             )
             self._threads.insert(0, thread)
         thread.messages.append(msg)
+        self._drafts.pop(phone_number, None)
         return msg
+
+    def delete_sms(self, message_id: str) -> bool:
+        for thread in self._threads:
+            for idx, msg in enumerate(thread.messages):
+                if msg.id == message_id:
+                    thread.messages.pop(idx)
+                    return True
+        return False
+
+    def delete_thread(self, phone_number: str) -> bool:
+        for idx, thread in enumerate(self._threads):
+            if thread.phone_number == phone_number:
+                self._threads.pop(idx)
+                self._drafts.pop(phone_number, None)
+                return True
+        return False
+
+    def list_drafts(self) -> Dict[str, SmsDraft]:
+        return dict(self._drafts)
+
+    def save_draft(self, phone_number: str, text: str) -> SmsDraft:
+        draft = SmsDraft(phone_number=phone_number, text=text, updated_at=datetime.now())
+        if text.strip():
+            self._drafts[phone_number] = draft
+        else:
+            self._drafts.pop(phone_number, None)
+        return draft
+
+    def delete_draft(self, phone_number: str) -> bool:
+        return self._drafts.pop(phone_number, None) is not None
 
     def list_mms_messages(self) -> List[MmsMessage]:
         return list(self._mms_messages)
@@ -192,6 +305,7 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
                 )
                 self._threads.insert(0, thread)
             thread.messages.append(msg)
+            self._drafts.pop(phone_number, None)
 
         return mms
 
@@ -207,55 +321,285 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
     def answer_call(self) -> bool:
         return True
 
+    def reject_call(self) -> bool:
+        return True
+
     def end_call(self) -> bool:
         return True
 
+    def list_notifications(self) -> List[PhoneNotification]:
+        return [n for n in self._notifications if not n.dismissed]
+
+    def add_notification(self, notif: PhoneNotification) -> None:
+        self._notifications.insert(0, notif)
+
+    def dismiss_notification(self, notif_id: str) -> bool:
+        for notif in self._notifications:
+            if notif.id == notif_id:
+                notif.dismissed = True
+                return True
+        return False
+
+    def get_bluetooth_hfp_status(self) -> BluetoothHfpStatus:
+        return self._hfp_status
+
+    def set_bluetooth_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
+        self._hfp_status = BluetoothHfpStatus(
+            available=True,
+            connected=enabled or self._hfp_status.connected,
+            audio_routed=enabled,
+            device_name=self._hfp_status.device_name,
+            device_mac=self._hfp_status.device_mac,
+        )
+        return self._hfp_status
+
 
 class HttpUbuntuTouchBridge(UbuntuTouchBridge):
-    """HTTP/JSON transport stub ready for the future Ubuntu Touch companion bridge daemon."""
+    """HMAC-authenticated HTTP + WebSocket bridge connecting Smart-Linux Desktop to Ubuntu Touch."""
 
-    def __init__(self, base_url: str, fallback: UbuntuTouchBridge | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str = "",
+        fallback: Optional[MockUbuntuTouchBridge] = None,
+        *,
+        pair_record: Optional[PairedKeyRecord] = None,
+        on_push_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+        on_ws_state: Optional[Callable[[bool], None]] = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self._fallback = fallback or MockUbuntuTouchBridge()
+        self._pair_record: Optional[PairedKeyRecord] = None
+        self._on_push_event = on_push_event
+        self._on_ws_state = on_ws_state
+        self._ws_client: Optional[SmartLinuxWebSocketClient] = None
 
-    def _request_json(self, path: str, payload: dict | None = None) -> dict | list:
+        if pair_record is not None:
+            self.configure_pair(pair_record)
+
+    @property
+    def is_ws_connected(self) -> bool:
+        return self._ws_client is not None and self._ws_client.is_connected
+
+    @property
+    def has_live_peer(self) -> bool:
+        return bool(self.base_url)
+
+    def configure_pair(
+        self,
+        record: Optional[PairedKeyRecord],
+        *,
+        start_websocket: bool = True,
+    ) -> None:
+        """Binds this bridge to a paired `skeyx` record and (re)starts the WebSocket event stream."""
+        self.stop_websocket()
+        self._pair_record = record
+        if record is not None and record.peer_ip and record.peer_port > 0:
+            self.base_url = f"http://{record.peer_ip}:{record.peer_port}"
+            if start_websocket:
+                self._ws_client = SmartLinuxWebSocketClient(
+                    host=record.peer_ip,
+                    port=record.peer_port,
+                    path="/api/v1/events",
+                    pair_id=record.pair_id,
+                    auth_key=record.auth_key,
+                    on_event=self._handle_ws_event,
+                    on_state_change=self._on_ws_state,
+                )
+                self._ws_client.start()
+        else:
+            self.base_url = ""
+
+    def stop_websocket(self) -> None:
+        if self._ws_client is not None:
+            self._ws_client.stop()
+            self._ws_client = None
+
+    def close(self) -> None:
+        self.stop_websocket()
+
+    def _handle_ws_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+        # Mirror incoming push events into local cache so views stay consistent
+        if event_type == "notification.posted":
+            notif = PhoneNotification(
+                id=str(payload.get("id") or uuid.uuid4().hex[:8]),
+                app_id=str(payload.get("app_id", "ubuntu-touch")),
+                app_name=str(payload.get("app_name", "Ubuntu Touch")),
+                title=str(payload.get("title", "")),
+                body=str(payload.get("body", "")),
+                timestamp=datetime.now(),
+            )
+            self._fallback.add_notification(notif)
+        elif event_type == "notification.dismissed":
+            nid = str(payload.get("id", ""))
+            if nid:
+                self._fallback.dismiss_notification(nid)
+        elif event_type == "sms.deleted":
+            mid = str(payload.get("message_id") or payload.get("id") or "")
+            if mid:
+                self._fallback.delete_sms(mid)
+        elif event_type == "thread.deleted":
+            phone = str(payload.get("phone_number") or payload.get("thread_id") or "")
+            if phone:
+                self._fallback.delete_thread(phone)
+
+        if self._on_push_event is not None:
+            self._on_push_event(event_type, payload)
+
+    def _request_json(
+        self,
+        path: str,
+        payload: Optional[Dict[str, Any]] = None,
+        *,
+        method: Optional[str] = None,
+        timeout: float = 3.0,
+    ) -> Any:
+        if not self.base_url:
+            raise urllib.error.URLError("No paired Ubuntu Touch peer configured.")
+        http_method = (method or ("POST" if payload is not None else "GET")).upper()
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else b""
+        headers: Dict[str, str] = {}
+        if payload is not None:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+
+        if self._pair_record is not None:
+            ts = str(int(time.time()))
+            nonce = secrets.token_hex(12)
+            sig = sign_api_request(self._pair_record.auth_key, http_method, path, ts, nonce, body_bytes)
+            headers["X-SmartLinux-Pair-Id"] = self._pair_record.pair_id
+            headers["X-SmartLinux-Timestamp"] = ts
+            headers["X-SmartLinux-Nonce"] = nonce
+            headers["X-SmartLinux-Signature"] = sig
+
         url = f"{self.base_url}{path}"
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {"Content-Type": "application/json"} if data else {}
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        req = urllib.request.Request(
+            url,
+            data=body_bytes if http_method in ("POST", "PUT", "PATCH", "DELETE") else None,
+            headers=headers,
+            method=http_method,
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
 
     def get_device_info(self) -> DeviceInfo:
         try:
             raw = self._request_json("/api/v1/device/info")
             if isinstance(raw, dict):
                 return DeviceInfo(
-                    device_name=raw.get("deviceName", "Ubuntu Touch"),
+                    device_name=raw.get("deviceName", raw.get("device_name", "Ubuntu Touch")),
                     model=raw.get("model", ""),
-                    os_version=raw.get("osVersion", "Ubuntu Touch"),
+                    os_version=raw.get("osVersion", raw.get("os_version", "Ubuntu Touch")),
                     ip_address=self.base_url,
-                    battery_level=int(raw.get("batteryLevel", 100)),
-                    is_charging=bool(raw.get("isCharging", False)),
+                    battery_level=int(raw.get("batteryLevel", raw.get("battery_level", 100))),
+                    is_charging=bool(raw.get("isCharging", raw.get("is_charging", False))),
                     is_connected=True,
                     is_mock=False,
                 )
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
         return self._fallback.get_device_info()
 
     def list_contacts(self) -> List[Contact]:
+        try:
+            raw = self._request_json("/api/v1/contacts")
+            items = raw.get("contacts", raw) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                return [
+                    Contact(
+                        id=str(c.get("id", idx)),
+                        name=str(c.get("name", "")),
+                        phone_numbers=[str(p) for p in c.get("phone_numbers", c.get("phones", []))],
+                        email=str(c.get("email", "")),
+                    )
+                    for idx, c in enumerate(items)
+                ]
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
         return self._fallback.list_contacts()
 
     def list_sms_threads(self) -> List[SmsThread]:
+        try:
+            raw = self._request_json("/api/v1/sms/threads")
+            items = raw.get("threads", raw) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                threads: List[SmsThread] = []
+                for t_item in items:
+                    msgs = [
+                        SmsMessage(
+                            id=str(m.get("id", "")),
+                            phone_number=str(m.get("phone_number", t_item.get("phone_number", ""))),
+                            body=str(m.get("body", m.get("text", ""))),
+                            is_outgoing=bool(m.get("is_outgoing", False)),
+                            timestamp=datetime.now(),
+                        )
+                        for m in t_item.get("messages", [])
+                    ]
+                    threads.append(
+                        SmsThread(
+                            phone_number=str(t_item.get("phone_number", "")),
+                            contact_name=str(t_item.get("contact_name", t_item.get("phone_number", ""))),
+                            messages=msgs,
+                        )
+                    )
+                return threads
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
         return self._fallback.list_sms_threads()
 
     def send_sms(self, phone_number: str, text: str) -> SmsMessage:
         try:
             self._request_json("/api/v1/sms/send", {"to": phone_number, "text": text})
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
         return self._fallback.send_sms(phone_number, text)
+
+    def delete_sms(self, message_id: str) -> bool:
+        encoded = urllib.parse.quote(message_id, safe="")
+        try:
+            self._request_json(f"/api/v1/sms/messages/{encoded}", method="DELETE")
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.delete_sms(message_id)
+
+    def delete_thread(self, phone_number: str) -> bool:
+        encoded = urllib.parse.quote(phone_number, safe="")
+        try:
+            self._request_json(f"/api/v1/sms/threads/{encoded}", method="DELETE")
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.delete_thread(phone_number)
+
+    def list_drafts(self) -> Dict[str, SmsDraft]:
+        try:
+            raw = self._request_json("/api/v1/sms/drafts")
+            items = raw.get("drafts", raw) if isinstance(raw, dict) else []
+            if isinstance(items, list):
+                return {
+                    str(d["phone_number"]): SmsDraft(
+                        phone_number=str(d["phone_number"]),
+                        text=str(d.get("text", "")),
+                    )
+                    for d in items
+                    if isinstance(d, dict) and d.get("phone_number")
+                }
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.list_drafts()
+
+    def save_draft(self, phone_number: str, text: str) -> SmsDraft:
+        try:
+            self._request_json("/api/v1/sms/drafts", {"phone_number": phone_number, "text": text}, method="PUT")
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.save_draft(phone_number, text)
+
+    def delete_draft(self, phone_number: str) -> bool:
+        encoded = urllib.parse.quote(phone_number, safe="")
+        try:
+            self._request_json(f"/api/v1/sms/drafts/{encoded}", method="DELETE")
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.delete_draft(phone_number)
 
     def list_mms_messages(self) -> List[MmsMessage]:
         return self._fallback.list_mms_messages()
@@ -277,14 +621,14 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
                     "attachments": [a.file_name for a in attachments],
                 },
             )
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
         return self._fallback.send_mms(recipients, subject, body, attachments)
 
     def start_call(self, phone_number: str, contact_name: str = "") -> CallRecord:
         try:
             self._request_json("/api/v1/calls/dial", {"number": phone_number})
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
         return self._fallback.start_call(phone_number, contact_name)
 
@@ -292,12 +636,77 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
         try:
             self._request_json("/api/v1/calls/answer", {})
             return True
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             return self._fallback.answer_call()
+
+    def reject_call(self) -> bool:
+        try:
+            self._request_json("/api/v1/calls/reject", {})
+            return True
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return self._fallback.reject_call()
 
     def end_call(self) -> bool:
         try:
             self._request_json("/api/v1/calls/hangup", {})
             return True
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             return self._fallback.end_call()
+
+    def list_notifications(self) -> List[PhoneNotification]:
+        try:
+            raw = self._request_json("/api/v1/notifications")
+            items = raw.get("notifications", raw) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                return [
+                    PhoneNotification(
+                        id=str(n.get("id", idx)),
+                        app_id=str(n.get("app_id", "ubuntu-touch")),
+                        app_name=str(n.get("app_name", "Ubuntu Touch")),
+                        title=str(n.get("title", "")),
+                        body=str(n.get("body", "")),
+                        dismissed=bool(n.get("dismissed", False)),
+                    )
+                    for idx, n in enumerate(items)
+                ]
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.list_notifications()
+
+    def dismiss_notification(self, notif_id: str) -> bool:
+        encoded = urllib.parse.quote(notif_id, safe="")
+        try:
+            self._request_json(f"/api/v1/notifications/{encoded}/dismiss", {})
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.dismiss_notification(notif_id)
+
+    def get_bluetooth_hfp_status(self) -> BluetoothHfpStatus:
+        try:
+            raw = self._request_json("/api/v1/bluetooth/hfp")
+            if isinstance(raw, dict):
+                return BluetoothHfpStatus(
+                    available=bool(raw.get("available", True)),
+                    connected=bool(raw.get("connected", False)),
+                    audio_routed=bool(raw.get("audio_routed", False)),
+                    device_name=str(raw.get("device_name", "")),
+                    device_mac=str(raw.get("device_mac", "")),
+                )
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.get_bluetooth_hfp_status()
+
+    def set_bluetooth_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
+        try:
+            raw = self._request_json("/api/v1/bluetooth/hfp/route", {"enabled": enabled})
+            if isinstance(raw, dict):
+                return BluetoothHfpStatus(
+                    available=bool(raw.get("available", True)),
+                    connected=bool(raw.get("connected", enabled)),
+                    audio_routed=bool(raw.get("audio_routed", enabled)),
+                    device_name=str(raw.get("device_name", "")),
+                    device_mac=str(raw.get("device_mac", "")),
+                )
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            pass
+        return self._fallback.set_bluetooth_hfp_audio(enabled)

@@ -9,7 +9,8 @@ from typing import List, Optional
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk, Pango
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from smartlinux.core.i18n import t
 from smartlinux.core.icons import create_message_bubble_circle_image
@@ -44,6 +45,7 @@ class SmsModule(SmartModule):
         self._active_number: str = ""
         self._active_name: str = ""
         self._pending_attachments: List[MmsAttachment] = []
+        self._loading_draft: bool = False
 
         self._threads_list: Optional[Gtk.ListBox] = None
         self._search_entry: Optional[Gtk.SearchEntry] = None
@@ -64,6 +66,11 @@ class SmsModule(SmartModule):
 
     def on_initialize(self) -> None:
         self.context.events.subscribe("sms.open_recipient", self._on_open_recipient)
+        self.context.events.subscribe("sms.updated", self._on_sms_updated)
+
+    def _on_sms_updated(self, **_payload: object) -> None:
+        self._refresh_threads()
+        self._render_active_chat()
 
     def _on_open_recipient(self, phone_number: str, contact_name: str = "") -> None:
         self._active_number = phone_number
@@ -155,6 +162,12 @@ class SmsModule(SmartModule):
         call_shortcut.connect("clicked", self._on_call_active)
         chat_hdr_inner.append(call_shortcut)
 
+        del_thread_btn = Gtk.Button(icon_name="user-trash-symbolic")
+        del_thread_btn.add_css_class("flat")
+        del_thread_btn.set_tooltip_text(t("sms.delete_thread_tooltip"))
+        del_thread_btn.connect("clicked", lambda _b: self._confirm_delete_thread())
+        chat_hdr_inner.append(del_thread_btn)
+
         chat_hdr.append(chat_hdr_inner)
         right_pane.append(chat_hdr)
 
@@ -224,6 +237,7 @@ class SmsModule(SmartModule):
         entry = Gtk.Entry(placeholder_text=t("sms.input_placeholder"))
         entry.set_hexpand(True)
         entry.connect("activate", lambda _e: self._on_send_clicked())
+        entry.connect("changed", self._on_input_changed)
         self._input_entry = entry
         composer_row.append(entry)
 
@@ -377,6 +391,7 @@ class SmsModule(SmartModule):
             self._threads_list.remove(row)
 
         query = self._search_entry.get_text() if self._search_entry else ""
+        drafts = self.service.list_drafts()
         for thread in self.service.list_threads(query):
             row = Gtk.ListBoxRow()
             row.thread_ref = thread  # type: ignore[attr-defined]
@@ -398,7 +413,13 @@ class SmsModule(SmartModule):
             name_lbl = Gtk.Label(label=thread.contact_name, xalign=0)
             name_lbl.add_css_class("heading")
             name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            preview_lbl = Gtk.Label(label=thread.last_message_preview, xalign=0)
+            draft = drafts.get(thread.phone_number)
+            preview_text = (
+                t("sms.draft_preview", text=draft.text)
+                if draft is not None and draft.text.strip()
+                else thread.last_message_preview
+            )
+            preview_lbl = Gtk.Label(label=preview_text, xalign=0)
             preview_lbl.add_css_class("smart-muted")
             preview_lbl.set_ellipsize(Pango.EllipsizeMode.END)
             text_box.append(name_lbl)
@@ -430,6 +451,7 @@ class SmsModule(SmartModule):
 
         self._header_name.set_text(self._active_name or self._active_number)
         self._header_number.set_text(self._active_number)
+        self._load_active_draft()
 
         thread = self.service.find_thread(self._active_number)
         if thread is None or not thread.messages:
@@ -478,14 +500,72 @@ class SmsModule(SmartModule):
                 body_lbl.set_selectable(True)
                 bubble.append(body_lbl)
 
+            footer_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             time_lbl = Gtk.Label(label=msg.timestamp.strftime("%H:%M"), xalign=1 if msg.is_outgoing else 0)
             time_lbl.add_css_class("smart-muted")
-            bubble.append(time_lbl)
+            time_lbl.set_hexpand(True)
+            footer_row.append(time_lbl)
+
+            del_msg_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            del_msg_btn.add_css_class("flat")
+            del_msg_btn.set_tooltip_text(t("sms.delete_message_tooltip"))
+            del_msg_btn.connect("clicked", lambda _b, mid=msg.id: self._delete_single_message(mid))
+            footer_row.append(del_msg_btn)
+            bubble.append(footer_row)
 
             row_box.append(bubble)
             self._messages_box.append(row_box)
 
         GLib.idle_add(self._scroll_to_bottom)
+
+    def _on_input_changed(self, entry: Gtk.Entry) -> None:
+        if self._loading_draft or not self._active_number:
+            return
+        self.service.save_draft(self._active_number, entry.get_text())
+
+    def _load_active_draft(self) -> None:
+        if self._input_entry is None or not self._active_number:
+            return
+        draft_text = self.service.get_draft_text(self._active_number)
+        if self._input_entry.get_text() != draft_text:
+            self._loading_draft = True
+            try:
+                self._input_entry.set_text(draft_text)
+            finally:
+                self._loading_draft = False
+
+    def _delete_single_message(self, message_id: str) -> None:
+        if self.service.delete_message(message_id):
+            self._refresh_threads()
+            self._render_active_chat()
+            self.context.notify_toast(t("sms.message_deleted_toast"))
+
+    def _confirm_delete_thread(self) -> None:
+        if not self._active_number:
+            return
+        target_name = self._active_name or self._active_number
+        dialog = Adw.MessageDialog(
+            transient_for=self.context.get_window(),
+            heading=t("sms.confirm_delete_thread_heading", name=target_name),
+            body=t("sms.confirm_delete_thread_body"),
+        )
+        dialog.add_response("cancel", t("settings.confirm_cancel"))
+        dialog.add_response("delete", t("sms.confirm_delete_thread_action"))
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(_dlg: Adw.MessageDialog, response: str) -> None:
+            if response == "delete":
+                if self.service.delete_thread(self._active_number):
+                    self._active_number = ""
+                    self._active_name = ""
+                    self._refresh_threads()
+                    self._render_active_chat()
+                    self.context.notify_toast(t("sms.thread_deleted_toast"))
+
+        dialog.connect("response", on_response)
+        dialog.present()
 
     def _scroll_to_bottom(self) -> bool:
         if self._messages_scroll is not None:
@@ -523,7 +603,12 @@ class SmsModule(SmartModule):
             self.service.send_message(self._active_number, final_text)
             toast_msg = t("sms.sent", recipient=recipient_label)
 
-        self._input_entry.set_text("")
+        self._loading_draft = True
+        try:
+            self._input_entry.set_text("")
+        finally:
+            self._loading_draft = False
+        self.service.delete_draft(self._active_number)
         self._refresh_threads()
         self._render_active_chat()
         self.context.notify_toast(toast_msg)

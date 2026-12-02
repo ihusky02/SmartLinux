@@ -6,11 +6,11 @@ from datetime import datetime
 from typing import List, Optional
 
 from smartlinux.core.bridge import UbuntuTouchBridge
-from smartlinux.core.models import CallRecord, CallStatus
+from smartlinux.core.models import BluetoothHfpStatus, CallRecord, CallStatus
 
 
 class CallsService:
-    """Handles outgoing/incoming calls and tracks session call history."""
+    """Handles outgoing/incoming calls, rejection, Bluetooth HFP audio, and call history."""
 
     def __init__(self, bridge: UbuntuTouchBridge) -> None:
         self._bridge = bridge
@@ -45,6 +45,14 @@ class CallsService:
             return True
         return False
 
+    def reject(self) -> bool:
+        if self.active_call is None:
+            return False
+        self._bridge.reject_call()
+        self.active_call.status = CallStatus.ENDED
+        self.active_call = None
+        return True
+
     def end_call(self) -> bool:
         if self.active_call is None:
             return False
@@ -54,3 +62,9 @@ class CallsService:
         self.active_call.status = CallStatus.ENDED
         self.active_call = None
         return True
+
+    def get_hfp_status(self) -> BluetoothHfpStatus:
+        return self._bridge.get_bluetooth_hfp_status()
+
+    def set_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
+        return self._bridge.set_bluetooth_hfp_audio(enabled)

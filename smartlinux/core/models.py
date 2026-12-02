@@ -133,3 +133,36 @@ class EmojiEntry:
     shortcode: str
     category: str
     keywords: List[str] = field(default_factory=list)
+
+
+@dataclass
+class SmsDraft:
+    """Represents an unsent editable SMS draft bound to a conversation thread."""
+
+    phone_number: str
+    text: str
+    updated_at: datetime = field(default_factory=datetime.now)
+
+
+@dataclass
+class PhoneNotification:
+    """Represents a notification pushed from an Ubuntu Touch application."""
+
+    id: str
+    app_id: str
+    app_name: str
+    title: str
+    body: str
+    timestamp: datetime = field(default_factory=datetime.now)
+    dismissed: bool = False
+
+
+@dataclass
+class BluetoothHfpStatus:
+    """Represents Bluetooth Hands-Free Profile (HFP) voice audio routing state."""
+
+    available: bool = True
+    connected: bool = False
+    audio_routed: bool = False
+    device_name: str = ""
+    device_mac: str = ""
