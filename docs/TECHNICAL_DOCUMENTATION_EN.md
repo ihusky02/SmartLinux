@@ -1,7 +1,7 @@
 # Smart-Linux — Technical Documentation (EN)
 
 > **Project Name:** Smart-Linux (`smart-linux`)  
-> **Application Version:** `0.1.0`  
+> **Application Version:** `0.1.1`  
 > **Application ID:** `io.github.ihusky02.smartlinux`  
 > **License:** `GPL-3.0-only`  
 > **Technology Stack:** Python 3.11+, GTK 4.0, Libadwaita 1 (`PyGObject`), `cryptography`  
@@ -83,7 +83,7 @@ SmartLinux/
 │   ├── TECHNICAL_DOCUMENTATION_PL.md       # Technical documentation (Polish)
 │   └── TECHNICAL_DOCUMENTATION_EN.md       # Technical documentation (English)
 ├── smartlinux/
-│   ├── __init__.py                         # `__version__ = "0.1.0"`
+│   ├── __init__.py                         # `__version__ = "0.1.1"`
 │   ├── app.py                              # `SmartLinuxApp` and `SmartLinuxWindow`
 │   ├── assets/icons/hicolor/scalable/actions/
 │   │   ├── smartlinux-emoji-symbolic.svg   # Bundled symbolic SVG emoji icon

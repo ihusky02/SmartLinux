@@ -184,3 +184,4 @@ class BluetoothHfpStatus:
     audio_routed: bool = False
     device_name: str = ""
     device_mac: str = ""
+    phone_connected: bool = True

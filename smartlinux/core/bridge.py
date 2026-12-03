@@ -357,8 +357,19 @@ class MockUbuntuTouchBridge(UbuntuTouchBridge):
             audio_routed=enabled,
             device_name=self._hfp_status.device_name,
             device_mac=self._hfp_status.device_mac,
+            phone_connected=True,
         )
         return self._hfp_status
+
+    def reset_hfp_status(self) -> None:
+        self._hfp_status = BluetoothHfpStatus(
+            available=True,
+            connected=False,
+            audio_routed=False,
+            device_name="",
+            device_mac="",
+            phone_connected=False,
+        )
 
 
 class HttpUbuntuTouchBridge(UbuntuTouchBridge):
@@ -410,11 +421,12 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
                     pair_id=record.pair_id,
                     auth_key=record.auth_key,
                     on_event=self._handle_ws_event,
-                    on_state_change=self._on_ws_state,
+                    on_state_change=self._handle_ws_state,
                 )
                 self._ws_client.start()
         else:
             self.base_url = ""
+            self._fallback.reset_hfp_status()
 
     def stop_websocket(self) -> None:
         if self._ws_client is not None:
@@ -423,6 +435,10 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
 
     def close(self) -> None:
         self.stop_websocket()
+
+    def _handle_ws_state(self, connected: bool) -> None:
+        if self._on_ws_state is not None:
+            self._on_ws_state(connected)
 
     def _handle_ws_event(self, event_type: str, payload: Dict[str, Any]) -> None:
         # Mirror incoming push events into local cache so views stay consistent
@@ -807,31 +823,71 @@ class HttpUbuntuTouchBridge(UbuntuTouchBridge):
         return self._fallback.dismiss_notification(notif_id)
 
     def get_bluetooth_hfp_status(self) -> BluetoothHfpStatus:
+        if not self.has_live_peer:
+            return BluetoothHfpStatus(
+                available=True,
+                connected=False,
+                audio_routed=False,
+                device_name="",
+                device_mac="",
+                phone_connected=False,
+            )
         try:
             raw = self._request_json("/api/v1/bluetooth/hfp")
             if isinstance(raw, dict):
+                available = bool(raw.get("available", True))
+                connected = bool(raw.get("connected", False)) and available
+                audio_routed = bool(raw.get("audio_routed", False)) and connected
                 return BluetoothHfpStatus(
-                    available=bool(raw.get("available", True)),
-                    connected=bool(raw.get("connected", False)),
-                    audio_routed=bool(raw.get("audio_routed", False)),
-                    device_name=str(raw.get("device_name", "")),
-                    device_mac=str(raw.get("device_mac", "")),
+                    available=available,
+                    connected=connected,
+                    audio_routed=audio_routed,
+                    device_name=str(raw.get("device_name", "")) if connected else "",
+                    device_mac=str(raw.get("device_mac", "")) if connected else "",
+                    phone_connected=True,
                 )
         except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
-        return self._fallback.get_bluetooth_hfp_status()
+        return BluetoothHfpStatus(
+            available=True,
+            connected=False,
+            audio_routed=False,
+            device_name="",
+            device_mac="",
+            phone_connected=False,
+        )
 
     def set_bluetooth_hfp_audio(self, enabled: bool) -> BluetoothHfpStatus:
+        if not self.has_live_peer:
+            return BluetoothHfpStatus(
+                available=True,
+                connected=False,
+                audio_routed=False,
+                device_name="",
+                device_mac="",
+                phone_connected=False,
+            )
         try:
             raw = self._request_json("/api/v1/bluetooth/hfp/route", {"enabled": enabled})
             if isinstance(raw, dict):
+                available = bool(raw.get("available", True))
+                connected = bool(raw.get("connected", enabled)) and available
+                audio_routed = bool(raw.get("audio_routed", enabled)) and connected
                 return BluetoothHfpStatus(
-                    available=bool(raw.get("available", True)),
-                    connected=bool(raw.get("connected", enabled)),
-                    audio_routed=bool(raw.get("audio_routed", enabled)),
-                    device_name=str(raw.get("device_name", "")),
-                    device_mac=str(raw.get("device_mac", "")),
+                    available=available,
+                    connected=connected,
+                    audio_routed=audio_routed,
+                    device_name=str(raw.get("device_name", "")) if connected else "",
+                    device_mac=str(raw.get("device_mac", "")) if connected else "",
+                    phone_connected=True,
                 )
         except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             pass
-        return self._fallback.set_bluetooth_hfp_audio(enabled)
+        return BluetoothHfpStatus(
+            available=True,
+            connected=False,
+            audio_routed=False,
+            device_name="",
+            device_mac="",
+            phone_connected=False,
+        )

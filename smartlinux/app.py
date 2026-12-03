@@ -83,6 +83,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
 
         if isinstance(self._bridge, HttpUbuntuTouchBridge):
             self._bridge._on_push_event = self.handle_push_event
+            self._bridge._on_ws_state = self.handle_ws_state
         self._sync_bridge_with_paired_record()
 
         self._build_layout()
@@ -300,10 +301,12 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
     def _on_device_paired(self, **_payload: object) -> None:
         self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
+        self._events.publish("bluetooth.hfp_changed", payload={})
 
     def _on_device_unpaired(self, **_payload: object) -> None:
         self._sync_bridge_with_paired_record()
         self._refresh_sidebar_device()
+        self._events.publish("device.connection_changed", connected=False)
 
     def _sync_bridge_with_paired_record(self) -> None:
         if not isinstance(self._bridge, HttpUbuntuTouchBridge):
@@ -311,6 +314,16 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         pairing_mod = self._registry.get_typed(PairingModule)
         paired = pairing_mod.get_latest_paired_record() if pairing_mod is not None else None
         self._bridge.configure_pair(paired, start_websocket=True)
+
+    def handle_ws_state(self, connected: bool) -> None:
+        """Dispatches WebSocket connection state changes onto the GTK main thread."""
+        GLib.idle_add(self._dispatch_ws_state_ui, connected)
+
+    def _dispatch_ws_state_ui(self, connected: bool) -> bool:
+        self._events.publish("device.connection_changed", connected=connected)
+        if connected:
+            self._poll_device_status_async()
+        return False
 
     def handle_push_event(self, event_type: str, payload: dict) -> None:
         """Dispatches real-time WebSocket events from Ubuntu Touch onto the GTK main thread."""
@@ -458,6 +471,7 @@ class SmartLinuxApp(Adw.Application):
             bridge = HttpUbuntuTouchBridge(fallback=MockUbuntuTouchBridge())
             self._window = SmartLinuxWindow(self, bridge)
             bridge._on_push_event = self._window.handle_push_event
+            bridge._on_ws_state = self._window.handle_ws_state
         self._window.present()
 
     def do_shutdown(self) -> None:
