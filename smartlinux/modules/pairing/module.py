@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from smartlinux.core.i18n import t
+from smartlinux.core.icons import create_pairing_circle_image
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.pairing import (
     DEFAULT_PAIRING_TTL_SECONDS,
@@ -60,6 +61,9 @@ class PairingModule(SmartModule):
 
     def get_title(self) -> str:
         return t("nav.pairing")
+
+    def create_icon_widget(self, size: int = 22) -> Gtk.Widget:
+        return create_pairing_circle_image(size)
 
     @property
     def desktop_store(self) -> SkeyxStore:

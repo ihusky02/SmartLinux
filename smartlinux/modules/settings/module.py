@@ -19,6 +19,7 @@ from gi.repository import Adw, Gtk
 
 from smartlinux import __version__
 from smartlinux.core.i18n import LanguagePack, list_language_packs, t
+from smartlinux.core.icons import create_settings_circle_image
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
 from smartlinux.core.settings import (
@@ -56,6 +57,9 @@ class SettingsModule(SmartModule):
 
     def get_title(self) -> str:
         return t("nav.settings")
+
+    def create_icon_widget(self, size: int = 22) -> Gtk.Widget:
+        return create_settings_circle_image(size)
 
     @property
     def current_settings(self) -> AppSettings:

@@ -83,11 +83,32 @@ window.smartlinux-window {
     font-weight: 500;
 }
 
+.smart-sidebar-nav-btn {
+    border-radius: 11px;
+    padding: 9px 12px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.smart-sidebar-nav-btn:hover {
+    background-color: rgba(255, 255, 255, 0.55);
+}
+
 .smart-nav-btn.active {
     background-color: #FFFFFF;
     color: #C8552E;
     border: 1px solid #E6D3C6;
     font-weight: 700;
+}
+
+.smart-sidebar-nav-btn.active {
+    box-shadow: 0 2px 6px rgba(31, 26, 23, 0.06);
+}
+
+.smart-battery-label {
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.85;
 }
 
 .smart-bubble-in {
@@ -267,6 +288,10 @@ window.smartlinux-window.dark-mode .smart-avatar-lg {
 window.smartlinux-window.dark-mode .smart-status-pill {
     background-color: #1E3622;
     color: #6CCB5F;
+}
+
+window.smartlinux-window.dark-mode .smart-sidebar-nav-btn:hover {
+    background-color: rgba(255, 255, 255, 0.07);
 }
 
 window.smartlinux-window.dark-mode .smart-nav-btn.active {

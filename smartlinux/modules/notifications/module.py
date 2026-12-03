@@ -13,6 +13,7 @@ from gi.repository import Gtk
 
 from smartlinux.core.desktop_notify import DesktopNotificationSink
 from smartlinux.core.i18n import t
+from smartlinux.core.icons import create_notifications_circle_image
 from smartlinux.core.models import PhoneNotification
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
@@ -37,6 +38,9 @@ class NotificationsModule(SmartModule):
 
     def get_title(self) -> str:
         return t("nav.notifications")
+
+    def create_icon_widget(self, size: int = 22) -> Gtk.Widget:
+        return create_notifications_circle_image(size)
 
     @property
     def sink(self) -> DesktopNotificationSink:

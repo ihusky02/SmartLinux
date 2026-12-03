@@ -10,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from smartlinux.core.i18n import t
-from smartlinux.core.icons import create_message_bubble_glyph_image
+from smartlinux.core.icons import create_contacts_circle_image, create_message_bubble_glyph_image
 from smartlinux.core.models import Contact
 from smartlinux.core.module_base import SmartModule
 from smartlinux.core.registry import AppContext
@@ -33,6 +33,9 @@ class ContactsModule(SmartModule):
 
     def get_title(self) -> str:
         return t("nav.contacts")
+
+    def create_icon_widget(self, size: int = 22) -> Gtk.Widget:
+        return create_contacts_circle_image(size)
 
     def on_initialize(self) -> None:
         self.context.events.subscribe("device.paired", lambda **_p: self._reload_and_render())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -9,12 +10,12 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from smartlinux.core.bridge import HttpUbuntuTouchBridge, MockUbuntuTouchBridge, UbuntuTouchBridge
 from smartlinux.core.i18n import set_language, t
-from smartlinux.core.icons import register_app_icons
-from smartlinux.core.models import PhoneNotification
+from smartlinux.core.icons import create_linux_phone_image, register_app_icons
+from smartlinux.core.models import DeviceInfo, PhoneNotification
 from smartlinux.core.registry import AppContext, EventBus, ModuleRegistry
 from smartlinux.core.settings import AVAILABLE_THEMES, AppSettings
 from smartlinux.modules.calls.module import CallsModule
@@ -28,7 +29,9 @@ from smartlinux.modules.sms.module import SmsModule
 
 
 class SmartLinuxWindow(Adw.ApplicationWindow):
-    """Main modular desktop window modeled in a warm peachy Phone Link / Libadwaita layout."""
+    """Main modular desktop window with left navigation sidebar and live Ubuntu Touch status."""
+
+    BATTERY_POLL_INTERVAL_SECONDS = 60
 
     def __init__(self, app: Adw.Application, bridge: UbuntuTouchBridge) -> None:
         super().__init__(application=app, title="Smart-Linux")
@@ -40,6 +43,9 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         self._registry = ModuleRegistry()
         self._nav_buttons: Dict[str, Gtk.Button] = {}
         self._is_dark_mode = False
+        self._battery_poll_timer_id: Optional[int] = None
+        self._device_poll_in_flight = False
+        self._last_device_info: Optional[DeviceInfo] = None
 
         self._toast_overlay = Adw.ToastOverlay()
         self._stack = Gtk.Stack()
@@ -89,6 +95,7 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         if settings_mod is not None:
             self.apply_appearance(settings_mod.current_settings)
         self._refresh_sidebar_device()
+        self._start_battery_polling()
 
         # Open SMS module by default
         self.navigate_to("sms")
@@ -100,6 +107,10 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         self._stack.set_hexpand(True)
         self._stack.set_vexpand(True)
 
+        for module in self._registry.navigation_modules():
+            widget = module.build_view()
+            self._stack.add_named(widget, module.module_id)
+
         root_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         header_bar = Adw.HeaderBar()
@@ -110,42 +121,13 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         main_hbox.set_hexpand(True)
         main_hbox.set_vexpand(True)
 
-        # Left Ubuntu Touch device & modules status sidebar
+        # Left sidebar: brand, Ubuntu Touch device card with Linux phone icon, and vertical navigation
         main_hbox.append(self._build_sidebar())
 
-        # Right workspace: horizontal top module bar + active module surface
+        # Right workspace: active module surface using full height
         workspace = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         workspace.set_hexpand(True)
         workspace.set_vexpand(True)
-
-        top_nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        top_nav.add_css_class("smart-topbar")
-        top_nav.set_margin_top(0)
-
-        nav_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        nav_inner.set_margin_top(10)
-        nav_inner.set_margin_bottom(10)
-        nav_inner.set_margin_start(16)
-        nav_inner.set_margin_end(16)
-        nav_inner.set_hexpand(True)
-
-        for module in self._registry.navigation_modules():
-            widget = module.build_view()
-            self._stack.add_named(widget, module.module_id)
-
-            btn = Gtk.Button()
-            btn.add_css_class("flat")
-            btn.add_css_class("smart-nav-btn")
-            btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            btn_box.append(module.create_icon_widget(20))
-            btn_box.append(Gtk.Label(label=module.get_title()))
-            btn.set_child(btn_box)
-            btn.connect("clicked", lambda _b, mid=module.module_id: self.navigate_to(mid))
-            self._nav_buttons[module.module_id] = btn
-            nav_inner.append(btn)
-
-        top_nav.append(nav_inner)
-        workspace.append(top_nav)
 
         content_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content_wrap.add_css_class("smart-content-surface")
@@ -163,19 +145,18 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
     def _build_sidebar(self) -> Gtk.Widget:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         sidebar.add_css_class("smart-sidebar")
-        sidebar.set_size_request(272, -1)
+        sidebar.set_size_request(264, -1)
 
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         inner.set_margin_top(16)
         inner.set_margin_bottom(14)
-        inner.set_margin_start(16)
-        inner.set_margin_end(16)
+        inner.set_margin_start(14)
+        inner.set_margin_end(14)
         inner.set_vexpand(True)
 
         # Brand Header
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        brand_icon = Gtk.Image.new_from_icon_name("phone-symbolic")
-        brand_icon.set_pixel_size(26)
+        brand_icon = create_linux_phone_image(30)
         brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         b_title = Gtk.Label(label="Smart-Linux", xalign=0)
         b_title.add_css_class("title-3")
@@ -187,53 +168,68 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         brand.append(brand_text)
         inner.append(brand)
 
-        # Connected Ubuntu Touch Device Card
-        device = self._bridge.get_device_info()
-        dev_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # Connected Ubuntu Touch Device Card with Linux Tux smartphone icon
+        device = self._last_device_info or self._bridge.get_device_info()
+        self._last_device_info = device
+
+        dev_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         dev_card.add_css_class("smart-device-card")
 
-        self._dev_name_lbl = Gtk.Label(label=device.device_name, xalign=0, wrap=True)
-        self._dev_name_lbl.add_css_class("heading")
-        dev_card.append(self._dev_name_lbl)
+        phone_art = create_linux_phone_image(62)
+        phone_art.set_valign(Gtk.Align.CENTER)
+        dev_card.append(phone_art)
 
-        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dev_meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        dev_meta.set_hexpand(True)
+        dev_meta.set_valign(Gtk.Align.CENTER)
+
+        self._dev_name_lbl = Gtk.Label(label=device.device_name, xalign=0)
+        self._dev_name_lbl.add_css_class("heading")
+        self._dev_name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        dev_meta.append(self._dev_name_lbl)
+
         self._dev_status_pill = Gtk.Label(
             label=t("app.status.connected") if device.is_connected else t("app.status.disconnected")
         )
         self._dev_status_pill.add_css_class("smart-status-pill")
-        batt_lbl = Gtk.Label(label=t("app.battery", level=device.battery_level))
-        batt_lbl.add_css_class("smart-muted")
-        status_row.append(self._dev_status_pill)
-        status_row.append(batt_lbl)
-        dev_card.append(status_row)
+        self._dev_status_pill.set_halign(Gtk.Align.START)
+        dev_meta.append(self._dev_status_pill)
 
-        self._dev_os_lbl = Gtk.Label(
-            label=f"{device.model}\n{device.os_version} · {device.ip_address}",
+        self._dev_battery_lbl = Gtk.Label(
+            label=self._format_battery_label(device.battery_level, device.is_charging),
             xalign=0,
-            wrap=True,
         )
-        self._dev_os_lbl.add_css_class("smart-muted")
-        dev_card.append(self._dev_os_lbl)
+        self._dev_battery_lbl.add_css_class("smart-battery-label")
+        dev_meta.append(self._dev_battery_lbl)
+
+        dev_card.append(dev_meta)
         inner.append(dev_card)
 
-        # Loaded Modules Overview
-        mod_hdr = Gtk.Label(label=t("app.loaded_modules"), xalign=0)
-        mod_hdr.add_css_class("smart-muted")
-        inner.append(mod_hdr)
+        # Left-side vertical navigation menu
+        nav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        nav_box.set_margin_top(2)
+        for module in self._registry.navigation_modules():
+            btn = Gtk.Button()
+            btn.add_css_class("flat")
+            btn.add_css_class("smart-nav-btn")
+            btn.add_css_class("smart-sidebar-nav-btn")
+            btn.set_hexpand(True)
 
-        mod_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        mod_card.add_css_class("smart-card")
-        for mod in self._registry.navigation_modules():
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.append(mod.create_icon_widget(20))
-            lbl = Gtk.Label(label=mod.get_title(), xalign=0)
+            btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+            btn_box.set_hexpand(True)
+            icon_widget = module.create_icon_widget(24)
+            btn_box.append(icon_widget)
+
+            lbl = Gtk.Label(label=module.get_title(), xalign=0)
             lbl.set_hexpand(True)
-            state = Gtk.Label(label=t("app.module_active"))
-            state.add_css_class("smart-status-pill")
-            row.append(lbl)
-            row.append(state)
-            mod_card.append(row)
-        inner.append(mod_card)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            btn_box.append(lbl)
+
+            btn.set_child(btn_box)
+            btn.connect("clicked", lambda _b, mid=module.module_id: self.navigate_to(mid))
+            self._nav_buttons[module.module_id] = btn
+            nav_box.append(btn)
+        inner.append(nav_box)
 
         spacer = Gtk.Box()
         spacer.set_vexpand(True)
@@ -345,25 +341,83 @@ class SmartLinuxWindow(Adw.ApplicationWindow):
         elif event_type == "bluetooth.hfp_changed":
             self._events.publish("bluetooth.hfp_changed", payload=payload)
         elif event_type == "device.status_updated":
-            self._refresh_sidebar_device()
+            if "battery_level" in payload or "batteryLevel" in payload:
+                level = int(payload.get("battery_level", payload.get("batteryLevel", 100)))
+                charging = bool(payload.get("is_charging", payload.get("isCharging", False)))
+                self._dev_battery_lbl.set_label(self._format_battery_label(level, charging))
+                if self._last_device_info is not None:
+                    self._last_device_info.battery_level = level
+                    self._last_device_info.is_charging = charging
+            else:
+                self._poll_device_status_async()
         return False
 
-    def _refresh_sidebar_device(self) -> None:
+    @staticmethod
+    def _format_battery_label(level: int, is_charging: bool) -> str:
+        clamped = max(0, min(100, int(level)))
+        icon = "⚡" if is_charging else "🔋"
+        return f"{icon} {t('app.battery', level=clamped)}"
+
+    def _start_battery_polling(self) -> None:
+        self._stop_battery_polling()
+        self._battery_poll_timer_id = GLib.timeout_add_seconds(
+            self.BATTERY_POLL_INTERVAL_SECONDS,
+            self._on_battery_poll_tick,
+        )
+
+    def _stop_battery_polling(self) -> None:
+        if self._battery_poll_timer_id is not None:
+            GLib.source_remove(self._battery_poll_timer_id)
+            self._battery_poll_timer_id = None
+
+    def _on_battery_poll_tick(self) -> bool:
+        self._poll_device_status_async()
+        return True
+
+    def _poll_device_status_async(self) -> None:
+        if self._device_poll_in_flight:
+            return
+        self._device_poll_in_flight = True
+
+        def _worker() -> None:
+            try:
+                device = self._bridge.get_device_info()
+            except Exception:
+                device = None
+            GLib.idle_add(self._on_device_poll_finished, device)
+
+        threading.Thread(target=_worker, name="smartlinux-battery-poll", daemon=True).start()
+
+    def _on_device_poll_finished(self, device: Optional[DeviceInfo]) -> bool:
+        self._device_poll_in_flight = False
+        if device is not None:
+            self._apply_device_info_ui(device)
+        return False
+
+    def _apply_device_info_ui(self, device: DeviceInfo) -> None:
+        self._last_device_info = device
         pairing_mod = self._registry.get_typed(PairingModule)
         paired = pairing_mod.get_latest_paired_record() if pairing_mod is not None else None
         if paired is not None:
-            self._dev_name_lbl.set_label(paired.device_name)
+            name = device.device_name if (not device.is_mock and device.device_name) else paired.device_name
+            self._dev_name_lbl.set_label(name)
             self._dev_status_pill.set_label(t("app.status.paired_skeyx"))
-            self._dev_os_lbl.set_label(f"{paired.device_model}\nPair ID: {paired.pair_id} · {paired.mac_phone}")
         else:
-            device = self._bridge.get_device_info()
             self._dev_name_lbl.set_label(device.device_name)
             self._dev_status_pill.set_label(
                 t("app.status.connected") if device.is_connected else t("app.status.disconnected")
             )
-            self._dev_os_lbl.set_label(f"{device.model}\n{device.os_version} · {device.ip_address}")
+        self._dev_battery_lbl.set_label(
+            self._format_battery_label(device.battery_level, device.is_charging)
+        )
+
+    def _refresh_sidebar_device(self) -> None:
+        if self._last_device_info is not None:
+            self._apply_device_info_ui(self._last_device_info)
+        self._poll_device_status_async()
 
     def shutdown_modules(self) -> None:
+        self._stop_battery_polling()
         self._bridge.close()
         self._registry.shutdown_all()
 
